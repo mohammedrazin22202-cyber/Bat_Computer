@@ -1,0 +1,275 @@
+/* Wayne Enterprises Minimalist Design System — Gotham Night & Wayne Tower Day */
+:root {
+  color-scheme: dark;
+  --bg: #08090c;
+  --bg-elevated: #0f1116;
+  --surface: #12151c;
+  --surface-hover: #171b24;
+  --surface-inset: #0b0d12;
+  --border: #222631;
+  --border-strong: #323846;
+  --text: #f4f4f6;
+  --text-secondary: #a1a8b6;
+  --text-muted: #6c7382;
+  --accent: #e5b93b;
+  --accent-hover: #efc754;
+  --accent-soft: rgba(229, 185, 59, 0.11);
+  --accent-border: rgba(229, 185, 59, 0.32);
+  --accent-ink: #0a0b0e;
+  --urgent: #e5534b;
+  --urgent-soft: rgba(229, 83, 75, 0.12);
+  --ok: #3fb984;
+  --ok-soft: rgba(63, 185, 132, 0.12);
+  --info: #58a6ff;
+  --info-soft: rgba(88, 166, 255, 0.12);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.8);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --bg-elevated: #ffffff;
+  --surface: #ffffff;
+  --surface-hover: #f8f8f6;
+  --surface-inset: #efefe9;
+  --border: #e2e2dc;
+  --border-strong: #cbcbc2;
+  --text: #141518;
+  --text-secondary: #52555f;
+  --text-muted: #828691;
+  --accent: #9a7008;
+  --accent-hover: #7f5c06;
+  --accent-soft: rgba(154, 112, 8, 0.09);
+  --accent-border: rgba(154, 112, 8, 0.28);
+  --accent-ink: #ffffff;
+  --urgent: #cf3d36;
+  --urgent-soft: rgba(207, 61, 54, 0.09);
+  --ok: #1f8a5c;
+  --ok-soft: rgba(31, 138, 92, 0.09);
+  --info: #1f6feb;
+  --info-soft: rgba(31, 111, 235, 0.09);
+  --shadow-sm: 0 1px 2px rgba(15, 16, 20, 0.05);
+  --shadow-md: 0 10px 28px -18px rgba(15, 16, 20, 0.14);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  background-image: radial-gradient(1100px 460px at 50% -180px, var(--accent-soft), transparent 72%);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Surfaces */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.panel-inset {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.panel-interactive {
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.panel-interactive:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+/* Inputs */
+.field {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.field::placeholder { color: var(--text-muted); }
+.field:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Buttons */
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  cursor: pointer;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:active { transform: scale(0.98); }
+
+.btn-secondary {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
+}
+.btn-secondary:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.btn-icon {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  transition: color 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
+}
+.btn-icon:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.btn-icon-danger:hover {
+  color: var(--urgent);
+  background: var(--urgent-soft);
+}
+
+/* Navigation */
+.nav-tab {
+  color: var(--text-muted);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nav-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.nav-tab.active {
+  color: var(--text);
+  background: var(--surface-inset);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* Checkbox */
+.check {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-inset);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.14s ease;
+  cursor: pointer;
+}
+.check:hover { border-color: var(--accent); }
+.check.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Progress bar */
+.bar-track {
+  background: var(--surface-inset);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 3D Showcase Container */
+.holo-box {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 52%, rgba(229, 185, 59, 0.08), var(--surface-inset) 70%);
+  overflow: hidden;
+}
+.holo-box.fullscreen {
+  position: fixed;
+  inset: 16px;
+  z-index: 45;
+  height: calc(100vh - 32px) !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.75);
+}
+.holo-box canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.holo-box canvas:active { cursor: grabbing; }
+
+/* Kanban Drag & Drop */
+.kanban-col {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.kanban-col.drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.draggable-card { cursor: grab; }
+.draggable-card.dragging { opacity: 0.45; }
+
+/* Heatmap & Calendar */
+.hm-cell {
+  transition: transform 0.12s ease;
+  cursor: pointer;
+}
+.hm-cell:hover { transform: scale(1.25); }
+
+.cal-day {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-inset);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+  cursor: pointer;
+}
+.cal-day:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.cal-day.today { border-color: var(--accent); }
+.cal-day.selected { background: var(--accent-soft); border-color: var(--accent); }
+.cal-day.muted { opacity: 0.4; }
+
+.scroll-thin::-webkit-scrollbar { height: 5px; width: 5px; }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }
+.scroll-thin::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-in { animation: fadeIn 0.18s ease-out; }
