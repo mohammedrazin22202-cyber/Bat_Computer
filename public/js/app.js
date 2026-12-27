@@ -329,12 +329,12 @@ function renderHeader() {
         </div>
       </div>
 
-      <nav class="flex items-center gap-0.5 overflow-x-auto scroll-thin border-y border-[var(--hairline)] bg-[var(--panel)]/60" aria-label="Main navigation">
+      <nav class="inline-flex items-center gap-1 overflow-x-auto scroll-thin max-w-full p-1 rounded-full bg-[var(--glass)] border border-[var(--line)] backdrop-blur-xl" aria-label="Main navigation">
         ${tabs.map((t) => `
-          <button data-tab="${t.id}" class="nav-tab ${activeTab === t.id ? 'active' : ''} px-3.5 py-2.5 flex items-center gap-2 shrink-0">
+          <button data-tab="${t.id}" class="nav-tab ${activeTab === t.id ? 'active' : ''} px-3 py-1.5 flex items-center gap-1.5 shrink-0">
             ${t.icon}
             <span>${t.label}</span>
-            ${t.count ? `<span class="mono text-[10px] text-[var(--text-dim)]">${t.count}</span>` : ''}
+            ${t.count ? `<span class="mono text-[10px] opacity-65">${t.count}</span>` : ''}
           </button>
         `).join('')}
       </nav>
@@ -1328,41 +1328,40 @@ function renderTraining() {
 
   return `
     <div class="space-y-5 fade-in">
-      <!-- Crucible Header & Live Daily Order -->
-      <section class="panel reg-frame p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-        <div class="lg:col-span-7 space-y-4">
-          <div class="space-y-1">
-            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">Training Doctrine // Stage ${doc.stage.num}</p>
-            <h2 class="display text-3xl sm:text-4xl font-bold tracking-[0.08em]">${esc(doc.stage.name)}</h2>
-            <p class="text-xs text-[var(--text-sec)]">${esc(doc.stage.req)}</p>
+      <!-- Full-bleed Photographic Crucible Banner -->
+      <section class="training-hero p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center min-h-[380px]">
+        <div class="lg:col-span-7 space-y-5 relative z-10">
+          <div class="space-y-1.5">
+            <p class="mono text-[11px] uppercase tracking-[0.22em] text-[var(--amber)]">Training Doctrine · Stage ${doc.stage.num}</p>
+            <h2 class="display text-4xl sm:text-6xl font-bold tracking-[0.04em] leading-none">${esc(doc.stage.name)}</h2>
+            <p class="text-sm text-[var(--text-sec)] max-w-md">${esc(doc.stage.req)}</p>
           </div>
-          <div class="panel-inset row-urgent p-4 space-y-2">
-            <p class="mono text-[10px] uppercase tracking-[0.18em] text-[var(--crimson)]">Today’s Order — Weakest Pillar: ${doc.weakest.key} (${doc.weakest.score}%)</p>
-            <p class="text-sm text-[var(--text)] leading-relaxed">${esc(doc.weakest.order)}</p>
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button id="btn-begin-drill" class="btn-primary px-3.5 py-1.5 text-xs">${nn && !nn.completed ? 'Begin Drill (Focus #1)' : 'Start 25m Drill'}</button>
-              <button id="btn-open-audit-tr" class="btn-secondary px-3 py-1.5 text-xs uppercase">Nightly Audit</button>
+          <div class="pl-4 border-l-2 border-[var(--crimson)] space-y-2 max-w-lg">
+            <p class="mono text-[10px] uppercase tracking-[0.2em] text-[var(--crimson)]">Today’s Order — Weakest Pillar: ${doc.weakest.key} (${doc.weakest.score}%)</p>
+            <p class="text-base text-[var(--text)] leading-relaxed font-medium">${esc(doc.weakest.order)}</p>
+            <div class="flex flex-wrap items-center gap-2.5 pt-2">
+              <button id="btn-begin-drill" class="btn-primary px-4 py-2 text-xs">${nn && !nn.completed ? 'Begin Drill (Focus #1)' : 'Start 25m Drill'}</button>
+              <button id="btn-open-audit-tr" class="btn-secondary px-4 py-2 text-xs font-medium backdrop-blur-sm">Nightly Audit</button>
             </div>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          <div class="flex flex-wrap gap-x-6 gap-y-2 pt-3 border-t border-[var(--line)]">
             ${stages.map(([num, name, desc]) => `
-              <div class="panel-inset px-2.5 py-2 ${doc.stage.num === num ? 'border-[var(--amber)] bg-[var(--amber-soft)]' : 'opacity-65'}">
-                <p class="mono text-[10px] ${doc.stage.num === num ? 'text-[var(--amber)]' : 'text-[var(--text-dim)]'}">STAGE ${num}</p>
-                <p class="display text-xs font-bold tracking-wider">${name}</p>
-                <p class="text-[10px] text-[var(--text-dim)]">${desc}</p>
+              <div class="${doc.stage.num === num ? 'opacity-100' : 'opacity-45'}">
+                <p class="mono text-[10px] ${doc.stage.num === num ? 'text-[var(--amber)] font-semibold' : 'text-[var(--text-dim)]'}">0${['I','II','III','IV'].indexOf(num)+1} · ${name.toUpperCase()}</p>
+                <p class="text-[11px] text-[var(--text-sec)]">${desc}</p>
               </div>
             `).join('')}
           </div>
         </div>
 
-        <div class="lg:col-span-5 flex flex-col items-center gap-3">
+        <div class="lg:col-span-5 flex flex-col items-center gap-4 relative z-10 p-4 rounded-2xl bg-[var(--glass)] backdrop-blur-xl border border-[var(--line)]">
           ${svgRadar4(doc.pillars)}
-          <div class="grid grid-cols-2 gap-2 w-full">
+          <div class="grid grid-cols-2 gap-x-4 gap-y-2 w-full px-1 pt-2 border-t border-[var(--line-soft)]">
             ${doc.pillars.map((p) => `
-              <div class="panel-inset px-3 py-2">
-                <div class="flex justify-between mono text-[10px]">
+              <div>
+                <div class="flex justify-between mono text-[11px]">
                   <span class="text-[var(--text-sec)]">${p.key}</span>
-                  <span class="${p.key === doc.weakest.key ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${p.score}%</span>
+                  <span class="font-semibold ${p.key === doc.weakest.key ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${p.score}%</span>
                 </div>
                 <p class="text-[10px] text-[var(--text-dim)] truncate mt-0.5">${esc(p.detail)}</p>
               </div>
