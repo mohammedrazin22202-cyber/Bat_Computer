@@ -155,9 +155,9 @@ function toggleTheme() {
 }
 
 function priorityPill(p) {
-  if (p === 'critical') return `<span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--urgent-soft);color:var(--urgent);">Urgent</span>`;
-  if (p === 'high') return `<span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--accent-soft);color:var(--accent);">High</span>`;
-  return `<span class="px-1.5 py-0.5 rounded text-[11px] text-[var(--text-muted)]" style="background:var(--surface-inset);border:1px solid var(--border);">Normal</span>`;
+  if (p === 'critical') return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider font-semibold" style="background:var(--crimson-soft);color:var(--crimson);border:1px solid var(--crimson-line);">Urgent</span>`;
+  if (p === 'high') return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider font-semibold" style="background:var(--amber-soft);color:var(--amber);border:1px solid var(--amber-line);">High</span>`;
+  return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider text-[var(--text-dim)]" style="border:1px solid var(--hairline);">Normal</span>`;
 }
 
 // ---------- Header ----------
@@ -178,45 +178,48 @@ function renderHeader() {
   ];
 
   return `
-    <header class="space-y-4">
+    <header class="space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <button data-tab="overview" class="flex items-center gap-3 text-left cursor-pointer group">
-          <div class="w-10 h-9 rounded-lg flex items-center justify-center border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] transition group-hover:border-[var(--accent)]">
+        <button data-tab="overview" class="flex items-center gap-3.5 text-left cursor-pointer group">
+          <div class="w-11 h-9 flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] transition group-hover:border-[var(--amber)]">
             ${ICONS.bat}
           </div>
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-base font-semibold tracking-tight text-[var(--text)]">Batcomputer</h1>
-              <span class="mono text-[11px] text-[var(--text-muted)]">2027</span>
+            <div class="flex items-center gap-2.5">
+              <h1 class="display text-lg font-bold tracking-[0.18em] text-[var(--text)] leading-none">Batcomputer</h1>
+              <span class="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 border border-[var(--crimson-line)] text-[var(--crimson)]">2027</span>
             </div>
-            <p class="text-xs text-[var(--text-muted)]">${esc(formatLongDate(new Date()))}</p>
+            <p class="mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] mt-1 flex items-center gap-2">
+              <span class="w-1.5 h-1.5 rounded-full bg-[var(--crimson)] pulse-red"></span>
+              <span>Gotham // ${esc(formatLongDate(new Date()))}</span>
+            </p>
           </div>
         </button>
 
         <div class="flex items-center gap-2 flex-wrap">
-          <button id="btn-cmd" class="btn-secondary px-2.5 py-1.5 text-xs flex items-center gap-1.5">
+          <button id="btn-cmd" class="btn-secondary px-2.5 py-1.5 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
             ${ICONS.search}
-            <span class="hidden sm:inline">Search</span>
-            <kbd class="mono text-[10px] px-1 rounded bg-[var(--surface-inset)] text-[var(--text-muted)]">⌘K</kbd>
+            <span class="hidden sm:inline">Command</span>
+            <kbd class="mono text-[10px] px-1 border border-[var(--hairline)] text-[var(--text-dim)]">⌘K</kbd>
           </button>
-          <button id="btn-focus" class="btn-secondary px-2.5 py-1.5 text-xs flex items-center gap-1.5 ${focus.running ? 'text-[var(--accent)] border-[var(--accent-border)]' : ''}">
+          <button id="btn-focus" class="btn-secondary px-2.5 py-1.5 text-[11px] uppercase tracking-wider flex items-center gap-1.5 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}">
             ${ICONS.timer}
             <span class="mono">${focus.running ? formatTimer(focus.remainingSec) : 'Focus'}</span>
           </button>
-          <span id="sync-pill" class="px-2.5 py-1.5 rounded-lg text-xs mono flex items-center gap-1.5 border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">
+          <span id="sync-pill" class="px-2.5 py-1.5 text-[11px] mono uppercase tracking-wider flex items-center gap-1.5 border border-[var(--hairline)] bg-[var(--panel)] text-[var(--text-sec)]">
             ${syncPillInner()}
           </span>
-          <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.35"' : ''}>${ICONS.undo}</button>
+          <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.3"' : ''}>${ICONS.undo}</button>
           <button id="btn-theme" class="btn-icon p-1.5" title="Toggle theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
         </div>
       </div>
 
-      <nav class="flex items-center gap-1 overflow-x-auto scroll-thin pb-1 border-b border-[var(--border)]" aria-label="Main navigation">
+      <nav class="flex items-center gap-0.5 overflow-x-auto scroll-thin border-y border-[var(--hairline)] bg-[var(--panel)]/60" aria-label="Main navigation">
         ${tabs.map((t) => `
-          <button data-tab="${t.id}" class="nav-tab ${activeTab === t.id ? 'active' : ''} px-3 py-2 text-xs font-medium flex items-center gap-1.5 shrink-0">
+          <button data-tab="${t.id}" class="nav-tab ${activeTab === t.id ? 'active' : ''} px-3.5 py-2.5 flex items-center gap-2 shrink-0">
             ${t.icon}
             <span>${t.label}</span>
-            ${t.count ? `<span class="mono text-[11px] text-[var(--text-muted)]">${t.count}</span>` : ''}
+            ${t.count ? `<span class="mono text-[10px] text-[var(--text-dim)]">${t.count}</span>` : ''}
           </button>
         `).join('')}
       </nav>
@@ -232,6 +235,7 @@ function renderOverview() {
     .filter((t) => !t.completed)
     .sort((a, b) => ({ critical: 0, high: 1, standard: 2 }[a.priority] ?? 2) - ({ critical: 0, high: 1, standard: 2 }[b.priority] ?? 2));
   const latestRev = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
+  const daysLeft = Math.max(0, daysUntil('2027-12-31'));
 
   const today = new Date();
   const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -245,145 +249,165 @@ function renderOverview() {
 
   return `
     <div class="space-y-5 fade-in">
-      <!-- Real KPI Row -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="panel p-4">
-          <p class="text-xs text-[var(--text-muted)]">Today</p>
-          <p class="text-2xl font-semibold mono mt-1">${st.doneTodos}<span class="text-sm text-[var(--text-muted)] font-normal">/${st.totalTodos}</span></p>
-          <div class="bar-track h-1.5 mt-3"><div class="bar-fill" style="width:${st.todoPct}%;background:var(--accent);"></div></div>
+      <!-- Widescreen Cinematic Batcave Glass Console -->
+      <section class="batcave-hero reg-frame holo-box ${holoFullscreen ? 'fullscreen' : 'min-h-[296px] lg:min-h-[308px]'} grid grid-cols-1 lg:grid-cols-12">
+        <div class="${holoFullscreen ? 'hidden' : 'lg:col-span-5'} p-5 flex flex-col justify-between gap-4 relative z-10 border-b lg:border-b-0 lg:border-r border-[var(--hairline)]">
+          <div>
+            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">Wayne Enterprises // Field Console</p>
+            <div class="flex items-baseline gap-4 mt-2">
+              <span class="display text-5xl sm:text-6xl font-bold leading-none text-[var(--text)]">${st.overall}<span class="text-2xl text-[var(--amber)]">%</span></span>
+              <div class="mono text-[11px] uppercase tracking-wider text-[var(--text-sec)] leading-snug">
+                <div>Operational</div>
+                <div class="text-[var(--text-dim)]">Readiness // 2027</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            ${state.goals.slice(0, 3).map((g) => {
+              const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
+              return `<div class="space-y-1">
+                <div class="flex justify-between mono text-[10px] uppercase tracking-wider">
+                  <span class="text-[var(--text-sec)] truncate pr-2">${esc(g.title)}</span>
+                  <span class="text-[var(--amber)]">${pct}%</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? 'var(--ok)' : 'var(--amber)'};"></div></div>
+              </div>`;
+            }).join('')}
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <div class="flex gap-1">
+              ${[['emblem', 'Emblem'], ['city', 'Gotham Map'], ['data', 'Telemetry']].map(([m, l]) => `
+                <button data-holo-mode="${m}" class="px-2.5 py-1 mono text-[10px] uppercase tracking-wider border cursor-pointer transition ${holo.mode === m ? 'border-[var(--amber)] bg-[var(--amber-soft)] text-[var(--amber)]' : 'border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)]'}">${l}</button>
+              `).join('')}
+            </div>
+            <div class="flex gap-1">
+              <button id="holo-reset" class="px-2 py-1 mono text-[10px] uppercase border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Reset</button>
+              <button id="holo-full" class="p-1.5 border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--amber)] cursor-pointer" title="Toggle fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
+            </div>
+          </div>
         </div>
-        <div class="panel p-4">
-          <p class="text-xs text-[var(--text-muted)]">Habits this week</p>
-          <p class="text-2xl font-semibold mono mt-1">${st.habitPct}<span class="text-sm text-[var(--text-muted)] font-normal">%</span></p>
-          <p class="text-xs text-[var(--text-muted)] mt-2">Best active streak: ${st.bestStreak}d</p>
+
+        <div class="${holoFullscreen ? 'col-span-12 h-full' : 'lg:col-span-7 h-[280px] lg:h-full lg:min-h-[308px]'} relative">
+          <canvas id="holo-canvas" aria-label="Interactive 3D Batcomputer display"></canvas>
+          ${holoFullscreen ? `<button id="holo-full-exit" class="absolute top-3 right-3 px-3 py-1.5 mono text-[11px] uppercase bg-[var(--panel-solid)] border border-[var(--amber-line)] text-[var(--amber)] cursor-pointer z-20">Exit Fullscreen</button>` : ''}
+          <div class="absolute bottom-2.5 right-3.5 mono text-[10px] uppercase tracking-widest text-[var(--text-dim)] pointer-events-none">
+            360° Orbit · Scroll Zoom
+          </div>
+          <div class="absolute top-2.5 left-3.5 mono text-[10px] uppercase tracking-widest text-[var(--text-dim)] pointer-events-none">
+            ${holo.mode === 'emblem' ? 'SIGIL // MK-07' : holo.mode === 'city' ? 'SECTOR // GOTHAM CITY' : 'DATA // LIVE ATLAS'}
+          </div>
         </div>
-        <div class="panel p-4">
-          <p class="text-xs text-[var(--text-muted)]">2027 goals</p>
-          <p class="text-2xl font-semibold mono mt-1">${st.goalPct}<span class="text-sm text-[var(--text-muted)] font-normal">%</span></p>
-          <p class="text-xs text-[var(--text-muted)] mt-2">${state.goals.length} active objectives</p>
+      </section>
+
+      <!-- Flat Hairline KPI Ribbon (Zero Cheap SaaS Boxes) -->
+      <div class="kpi-ribbon">
+        <div class="kpi-cell">
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Directives Done</p>
+          <p class="display text-3xl font-bold mt-1 text-[var(--text)]">${st.doneTodos}<span class="text-lg text-[var(--text-dim)] font-normal">/${st.totalTodos}</span></p>
         </div>
-        <div class="panel p-4">
-          <p class="text-xs text-[var(--text-muted)]">Focus logged</p>
-          <p class="text-2xl font-semibold mono mt-1">${Number(state.meta?.totalFocusMinutes || 0)}<span class="text-sm text-[var(--text-muted)] font-normal"> min</span></p>
-          <p class="text-xs text-[var(--text-muted)] mt-2">${Math.max(0, daysUntil('2027-12-31'))} days left in 2027</p>
+        <div class="kpi-cell">
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Weekly Protocols</p>
+          <p class="display text-3xl font-bold mt-1 text-[var(--amber)]">${st.habitPct}<span class="text-lg">%</span></p>
+        </div>
+        <div class="kpi-cell">
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Active Streak</p>
+          <p class="display text-3xl font-bold mt-1 text-[var(--text)]">${st.bestStreak}<span class="text-lg text-[var(--text-dim)]">D</span></p>
+        </div>
+        <div class="kpi-cell">
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">2027 Horizon</p>
+          <p class="display text-3xl font-bold mt-1 text-[var(--crimson)]">${daysLeft}<span class="text-lg text-[var(--text-dim)]">D</span></p>
         </div>
       </div>
 
-      <!-- Focus List + Compact Interactive 3D Bat-Core -->
+      <!-- Active Directives + Quick Protocols -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section class="lg:col-span-7 panel p-5 space-y-4">
+        <section class="lg:col-span-7 panel reg-frame p-5 space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold">Up next today</h2>
-            <button data-tab="today" class="text-xs text-[var(--accent)] hover:underline cursor-pointer">View all →</button>
+            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Active Directives</h2>
+            <button data-tab="today" class="mono text-[11px] uppercase tracking-wider text-[var(--amber)] hover:underline cursor-pointer">Open Ledger →</button>
           </div>
-          <div class="space-y-2">
+          <div class="cinema-rule"></div>
+          <div class="space-y-1.5">
             ${openTodos.slice(0, 4).map((t) => `
-              <div class="panel-inset px-3.5 py-2.5 flex items-center gap-3">
+              <div class="panel-inset ${t.priority === 'critical' ? 'row-urgent' : ''} px-3.5 py-2.5 flex items-center gap-3">
                 <button data-toggle-todo="${t.id}" class="check" aria-label="Complete ${esc(t.title)}"></button>
                 <span class="text-sm flex-1 min-w-0 truncate">${esc(t.title)}</span>
                 ${priorityPill(t.priority)}
                 <button data-focus-todo="${t.id}" class="btn-icon p-1.5" title="Start focus timer">${ICONS.timer}</button>
               </div>
-            `).join('') || `<p class="text-sm text-[var(--text-muted)] py-4 text-center">All caught up for today.</p>`}
-          </div>
-
-          <div class="pt-3 border-t border-[var(--border)]">
-            <p class="text-xs text-[var(--text-muted)] mb-2.5">Quick log habits</p>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              ${state.habits.slice(0, 4).map((h) => {
-                const val = Number((h.logs || {})[todayKey] || 0);
-                const done = val >= Number(h.target || 1);
-                return `<button data-step-habit="${h.id}" data-delta="${h.step || 1}" class="panel-inset panel-interactive px-3 py-2 text-left cursor-pointer">
-                  <div class="flex items-center justify-between text-xs font-medium">
-                    <span>${esc(h.name)}</span>
-                    <span class="mono ${done ? 'text-[var(--ok)]' : 'text-[var(--accent)]'}">+${h.step || 1}</span>
-                  </div>
-                  <div class="mono text-[11px] text-[var(--text-muted)] mt-0.5">${val}/${h.target} ${esc(h.unit)}</div>
-                </button>`;
-              }).join('')}
-            </div>
+            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-5 text-center uppercase">All directives closed.</p>`}
           </div>
         </section>
 
-        <!-- Compact, Tasteful 3D Showcase -->
-        <section class="lg:col-span-5 holo-box ${holoFullscreen ? 'fullscreen' : 'h-[310px] lg:h-auto min-h-[300px]'}">
-          <canvas id="holo-canvas" aria-label="Interactive 3D Batcomputer emblem"></canvas>
-          <div class="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
-            <div class="pointer-events-auto flex gap-1 bg-[var(--surface)]/85 border border-[var(--border)] rounded-lg p-0.5 backdrop-blur-sm">
-              ${[['emblem', 'Emblem'], ['city', 'Gotham'], ['data', 'Stats']].map(([m, l]) => `
-                <button data-holo-mode="${m}" class="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition ${holo.mode === m ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}">${l}</button>
-              `).join('')}
-            </div>
-            <div class="pointer-events-auto flex gap-1">
-              <button id="holo-reset" class="px-2 py-1 rounded-md text-[11px] bg-[var(--surface)]/85 border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text)] cursor-pointer">Reset</button>
-              <button id="holo-full" class="p-1.5 rounded-md bg-[var(--surface)]/85 border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text)] cursor-pointer" title="Toggle fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
-            </div>
+        <section class="lg:col-span-5 panel p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Daily Conditioning</h2>
+            <button data-tab="habits" class="mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Matrix →</button>
           </div>
-          <div class="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] text-[var(--text-muted)] pointer-events-none">
-            <span>Drag to orbit · Scroll to zoom</span>
-            <span class="mono">Readiness ${st.overall}%</span>
+          <div class="cinema-rule"></div>
+          <div class="grid grid-cols-2 gap-2">
+            ${state.habits.slice(0, 4).map((h) => {
+              const val = Number((h.logs || {})[todayKey] || 0);
+              const done = val >= Number(h.target || 1);
+              return `<button data-step-habit="${h.id}" data-delta="${h.step || 1}" class="panel-inset panel-interactive p-3 text-left cursor-pointer space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="display text-xs font-bold tracking-wider">${esc(h.name)}</span>
+                  <span class="mono text-[11px] ${done ? 'text-[var(--ok)]' : 'text-[var(--amber)]'}">+${h.step || 1}</span>
+                </div>
+                <div class="mono text-sm font-semibold">${val}<span class="text-[11px] text-[var(--text-dim)]"> / ${h.target} ${esc(h.unit)}</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round((val / Math.max(0.1, Number(h.target || 1))) * 100))}%;background:${done ? 'var(--ok)' : 'var(--amber)'};"></div></div>
+              </button>`;
+            }).join('')}
           </div>
         </section>
       </div>
 
-      <!-- 2027 Goals Row -->
-      <section class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        ${state.goals.slice(0, 3).map((g) => {
-          const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
-          return `<button data-tab="goals" class="panel panel-interactive p-4 flex items-center gap-4 text-left cursor-pointer">
-            ${svgRing(pct, 58, 5, pct >= 100 ? 'var(--ok)' : 'var(--accent)')}
-            <div class="min-w-0 flex-1">
-              <p class="text-xs text-[var(--text-muted)]">${esc(g.category || '2027')}</p>
-              <p class="text-sm font-semibold truncate">${esc(g.title)}</p>
-              <p class="mono text-xs text-[var(--text-secondary)] mt-0.5">${g.current}/${g.target} ${esc(g.unit || '')}</p>
-            </div>
-          </button>`;
-        }).join('')}
-      </section>
-
-      <!-- Heatmap + Top 3 + Backup -->
+      <!-- Heatmap + Top 3 Priorities -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section class="lg:col-span-7 panel p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold">12-week habit consistency</h2>
-            <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-              <span>Less</span>
-              <span class="w-2.5 h-2.5 rounded-sm bg-[var(--surface-inset)] border border-[var(--border)]"></span>
-              <span class="w-2.5 h-2.5 rounded-sm" style="background:rgba(229,185,59,0.4)"></span>
-              <span class="w-2.5 h-2.5 rounded-sm" style="background:var(--accent)"></span>
-              <span>More</span>
+            <h2 class="display text-sm font-bold tracking-[0.14em]">12-Week Discipline Log</h2>
+            <div class="flex items-center gap-1.5 mono text-[10px] uppercase text-[var(--text-dim)]">
+              <span>0</span>
+              <span class="w-2.5 h-2.5 bg-[var(--panel-inset)] border border-[var(--hairline)]"></span>
+              <span class="w-2.5 h-2.5" style="background:rgba(242,184,36,0.38)"></span>
+              <span class="w-2.5 h-2.5" style="background:var(--amber)"></span>
+              <span>MAX</span>
             </div>
           </div>
           <div class="overflow-x-auto scroll-thin pb-1">
             <div class="grid grid-flow-col grid-rows-7 gap-1 w-max">
               ${hmCells.map((c) => {
-                const bg = c.ratio === 0 ? 'var(--surface-inset)' : c.ratio < 0.5 ? 'rgba(229,185,59,0.28)' : c.ratio < 1 ? 'rgba(229,185,59,0.62)' : 'var(--accent)';
-                return `<div class="hm-cell w-3.5 h-3.5 rounded-[3px] border ${c.isToday ? 'border-[var(--text)]' : 'border-[var(--border)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits`)}"></div>`;
+                const bg = c.ratio === 0 ? 'var(--panel-inset)' : c.ratio < 0.5 ? 'rgba(242,184,36,0.28)' : c.ratio < 1 ? 'rgba(242,184,36,0.62)' : 'var(--amber)';
+                return `<div class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--hairline)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits`)}"></div>`;
               }).join('')}
             </div>
           </div>
-          <div class="pt-3 border-t border-[var(--border)] flex items-center justify-between flex-wrap gap-2">
-            <span class="text-xs text-[var(--text-muted)]">Backup & restore your MongoDB Atlas state</span>
+          <div class="pt-3 border-t border-[var(--hairline)] flex items-center justify-between flex-wrap gap-2">
+            <span class="mono text-[11px] text-[var(--text-dim)]">JSON ARCHIVE // ATLAS SYNC</span>
             <div class="flex gap-2">
-              <button id="btn-export" class="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5">${ICONS.download} Export</button>
-              <button id="btn-import" class="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5">${ICONS.upload} Import</button>
+              <button id="btn-export" class="btn-secondary px-2.5 py-1 text-[11px] uppercase flex items-center gap-1.5">${ICONS.download} Export</button>
+              <button id="btn-import" class="btn-secondary px-2.5 py-1 text-[11px] uppercase flex items-center gap-1.5">${ICONS.upload} Import</button>
             </div>
           </div>
         </section>
 
         <section class="lg:col-span-5 panel p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold">Top 3 this week</h2>
-            <button data-tab="review" class="text-xs text-[var(--accent)] hover:underline cursor-pointer">Review →</button>
+            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--amber)]">Priority Focus</h2>
+            <button data-tab="review" class="mono text-[11px] uppercase text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Debrief →</button>
           </div>
+          <div class="cinema-rule"></div>
           <div class="space-y-2">
             ${latestRev?.topThree?.length ? latestRev.topThree.slice(0, 3).map((item, i) => `
-              <div class="panel-inset p-3 flex items-start gap-2.5 ${item.done ? 'opacity-60' : ''}">
-                <span class="mono text-xs text-[var(--text-muted)] mt-0.5">${i + 1}.</span>
+              <div class="panel-inset p-3 flex items-start gap-2.5 ${item.done ? 'opacity-55' : ''}">
+                <span class="mono text-[11px] text-[var(--crimson)] mt-0.5">0${i + 1}</span>
                 <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="check ${item.done ? 'on' : ''} mt-0.5">${item.done ? ICONS.check : ''}</button>
-                <span class="text-sm leading-snug ${item.done ? 'line-through text-[var(--text-muted)]' : ''}">${esc(item.text)}</span>
+                <span class="text-sm leading-snug ${item.done ? 'line-through text-[var(--text-dim)]' : ''}">${esc(item.text)}</span>
               </div>
-            `).join('') : `<p class="text-xs text-[var(--text-muted)]">Add your top 3 priorities in Weekly Review.</p>`}
+            `).join('') : `<p class="mono text-xs text-[var(--text-dim)]">Add Top 3 in Review.</p>`}
           </div>
         </section>
       </div>
@@ -405,7 +429,7 @@ function renderTodoCard(t, isBoard = false) {
     ? `<span class="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">${ICONS.repeat} ${esc(t.recurrence)}</span>`
     : '';
   return `
-    <div class="panel-inset p-3.5 flex items-start gap-3 transition hover:border-[var(--border-strong)] ${t.completed ? 'opacity-60' : ''} ${isBoard ? 'draggable-card' : ''}"
+    <div class="panel-inset ${t.priority === 'critical' && !t.completed ? 'row-urgent' : ''} p-3.5 flex items-start gap-3 transition hover:border-[var(--border-strong)] ${t.completed ? 'opacity-55' : ''} ${isBoard ? 'draggable-card' : ''}"
       ${isBoard ? `draggable="true" data-drag-id="${t.id}"` : ''}>
       <button data-toggle-todo="${t.id}" class="check ${t.completed ? 'on' : ''} mt-0.5" aria-label="Toggle ${esc(t.title)}">${t.completed ? ICONS.check : ''}</button>
       <div class="flex-1 min-w-0 space-y-1.5">
@@ -1405,6 +1429,7 @@ function bindEvents() {
     document.querySelectorAll('[data-holo-mode]').forEach((b) => { b.onclick = () => { holo.mode = b.dataset.holoMode; render(); }; });
     document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
+    document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
     document.getElementById('btn-export')?.addEventListener('click', exportBackup);
     document.getElementById('btn-import')?.addEventListener('click', () => document.getElementById('import-input').click());
     document.querySelectorAll('[data-step-habit]').forEach((b) => { b.onclick = () => stepHabit(b.dataset.stepHabit, Number(b.dataset.delta || 1)); });
