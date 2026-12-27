@@ -292,71 +292,131 @@ function priorityPill(p) {
   return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider text-[var(--text-dim)]" style="border:1px solid var(--hairline);">Normal</span>`;
 }
 
-// ---------- Header ----------
+let railCollapsed = localStorage.getItem('batcomputer_rail_collapsed') === '1';
+
+// ---------- Left Command Rail (Desktop) + Mobile Bottom Dock ----------
 function renderHeader() {
   const st = computeStats();
   const theme = document.documentElement.getAttribute('data-theme') || 'dark';
   const openTodos = state.todos.filter((t) => !t.completed).length;
   const openGroc = state.groceries.filter((g) => !g.checked).length;
+  const cutoff = timeToCutoff(23, 0);
 
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: ICONS.overview },
-    { id: 'training', label: 'Training', icon: ICONS.goals },
-    { id: 'today', label: 'Today', icon: ICONS.today, count: openTodos },
-    { id: 'calendar', label: 'Calendar', icon: ICONS.calendar },
-    { id: 'habits', label: 'Habits', icon: ICONS.habits, count: st.bestStreak ? `${st.bestStreak}d` : '' },
-    { id: 'goals', label: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
-    { id: 'review', label: 'Review', icon: ICONS.review },
-    { id: 'groceries', label: 'Groceries', icon: ICONS.groceries, count: openGroc }
+  const groups = [
+    {
+      title: 'Command',
+      items: [
+        { id: 'overview', num: '01', label: 'Overview', short: 'Home', icon: ICONS.overview },
+        { id: 'training', num: '02', label: 'Training', short: 'Train', icon: ICONS.shield }
+      ]
+    },
+    {
+      title: 'Execution',
+      items: [
+        { id: 'today', num: '03', label: 'Today', short: 'Today', icon: ICONS.today, count: openTodos || '' },
+        { id: 'calendar', num: '04', label: 'Calendar', short: 'Cal', icon: ICONS.calendar },
+        { id: 'habits', num: '05', label: 'Habits', short: 'Habits', icon: ICONS.habits, count: st.bestStreak ? `${st.bestStreak}d` : '' }
+      ]
+    },
+    {
+      title: 'Archive',
+      items: [
+        { id: 'goals', num: '06', label: 'Goals', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
+        { id: 'review', num: '07', label: 'Review', short: 'Review', icon: ICONS.review },
+        { id: 'groceries', num: '08', label: 'Groceries', short: 'Supply', icon: ICONS.groceries, count: openGroc || '' }
+      ]
+    }
   ];
+  const allTabs = groups.flatMap((g) => g.items);
 
   return `
-    <header class="space-y-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <button data-tab="overview" class="flex items-center gap-3.5 text-left cursor-pointer group">
-          <div class="w-11 h-9 flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] transition group-hover:border-[var(--amber)]">
+    <aside class="cmd-rail ${railCollapsed ? 'collapsed' : ''}" aria-label="Batcomputer navigation">
+      <div class="space-y-6">
+        <button data-tab="overview" class="rail-brand flex items-center gap-3 w-full text-left cursor-pointer px-1">
+          <div class="w-10 h-9 shrink-0 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">
             ${ICONS.bat}
           </div>
-          <div>
-            <div class="flex items-center gap-2.5">
-              <h1 class="display text-lg font-bold tracking-[0.18em] text-[var(--text)] leading-none">Batcomputer</h1>
-              <span class="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 border border-[var(--crimson-line)] text-[var(--crimson)]">2027</span>
-            </div>
-            <p class="mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] mt-1 flex items-center gap-2">
+          <div class="rail-meta min-w-0">
+            <div class="display text-base font-bold tracking-[0.14em] leading-none text-[var(--text)]">Batcomputer</div>
+            <div class="mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-dim)] mt-1 flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--crimson)] pulse-red"></span>
-              <span>Gotham // ${esc(formatLongDate(new Date()))}</span>
-            </p>
+              <span>Oracle · 2027</span>
+            </div>
           </div>
         </button>
 
-        <div class="flex items-center gap-2 flex-wrap">
-          <button id="btn-cmd" class="btn-secondary px-2.5 py-1.5 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
-            ${ICONS.search}
-            <span class="hidden sm:inline">Command</span>
-            <kbd class="mono text-[10px] px-1 border border-[var(--hairline)] text-[var(--text-dim)]">⌘K</kbd>
-          </button>
-          <button id="btn-focus" class="btn-secondary px-2.5 py-1.5 text-[11px] uppercase tracking-wider flex items-center gap-1.5 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}">
-            ${ICONS.timer}
-            <span class="mono">${focus.running ? formatTimer(focus.remainingSec) : 'Focus'}</span>
-          </button>
-          <span id="sync-pill" class="px-2.5 py-1.5 text-[11px] mono uppercase tracking-wider flex items-center gap-1.5 border border-[var(--hairline)] bg-[var(--panel)] text-[var(--text-sec)]">
-            ${syncPillInner()}
-          </span>
-          <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.3"' : ''}>${ICONS.undo}</button>
-          <button id="btn-theme" class="btn-icon p-1.5" title="Toggle theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
-        </div>
+        <nav class="space-y-5">
+          ${groups.map((g) => `
+            <div>
+              <p class="rail-group-title">${g.title}</p>
+              <div class="space-y-0.5">
+                ${g.items.map((t) => `
+                  <button data-tab="${t.id}" class="rail-item ${activeTab === t.id ? 'active' : ''}" title="${t.label}">
+                    <span class="rail-num">${t.num}</span>
+                    <span class="rail-icon shrink-0">${t.icon}</span>
+                    <span class="rail-label">${t.label}</span>
+                    ${t.count !== undefined && t.count !== '' ? `<span class="rail-badge">${t.count}</span>` : ''}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </nav>
       </div>
 
-      <nav class="inline-flex items-center gap-1 overflow-x-auto scroll-thin max-w-full p-1 rounded-full bg-[var(--glass)] border border-[var(--line)] backdrop-blur-xl" aria-label="Main navigation">
-        ${tabs.map((t) => `
-          <button data-tab="${t.id}" class="nav-tab ${activeTab === t.id ? 'active' : ''} px-3 py-1.5 flex items-center gap-1.5 shrink-0">
-            ${t.icon}
-            <span>${t.label}</span>
-            ${t.count ? `<span class="mono text-[10px] opacity-65">${t.count}</span>` : ''}
-          </button>
-        `).join('')}
-      </nav>
-    </header>
+      <div class="space-y-2.5 pt-4 border-t border-[var(--line)]">
+        <div class="rail-meta px-2.5 py-2 rounded-lg bg-[rgba(255,255,255,0.03)] border border-[var(--line-soft)] space-y-1">
+          <div class="flex justify-between mono text-[9.5px] uppercase tracking-wider">
+            <span class="text-[var(--text-dim)]">Cutoff 23:00</span>
+            <span class="${cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${esc(cutoff.label)}</span>
+          </div>
+          <p class="mono text-[9.5px] text-[var(--text-dim)]">${esc(formatLongDate(new Date()))}</p>
+        </div>
+
+        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-[11px] flex items-center justify-between gap-2" title="Command palette (Ctrl+K)">
+          <span class="flex items-center gap-2">${ICONS.search}<span class="rail-label">Command</span></span>
+          <kbd class="rail-meta mono text-[10px] text-[var(--text-dim)]">⌘K</kbd>
+        </button>
+
+        <button id="btn-focus" class="btn-secondary w-full px-2.5 py-2 text-[11px] flex items-center justify-center gap-2 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
+          ${ICONS.timer}
+          <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Focus Timer'}</span>
+        </button>
+
+        <div class="flex items-center justify-between gap-1 pt-1">
+          <span id="sync-pill" class="rail-meta px-2 py-1 text-[10px] mono flex items-center gap-1.5 text-[var(--text-sec)] truncate">
+            ${syncPillInner()}
+          </span>
+          <div class="flex items-center gap-0.5 ${railCollapsed ? 'mx-auto flex-col' : ''}">
+            <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.3"' : ''}>${ICONS.undo}</button>
+            <button id="btn-theme" class="btn-icon p-1.5" title="Toggle theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
+            <button id="btn-rail-toggle" class="btn-icon p-1.5" title="${railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${railCollapsed ? ICONS.next : ICONS.prev}</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile Compact Topbar + Floating Bottom Dock -->
+    <div class="mobile-topbar">
+      <button data-tab="overview" class="flex items-center gap-2.5 cursor-pointer">
+        <div class="w-9 h-8 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">${ICONS.bat}</div>
+        <span class="display text-base font-bold tracking-[0.14em]">Batcomputer</span>
+      </button>
+      <div class="flex items-center gap-1">
+        <button id="btn-cmd-m" class="btn-icon p-1.5">${ICONS.search}</button>
+        <button id="btn-focus-m" class="btn-icon p-1.5">${ICONS.timer}</button>
+        <button id="btn-theme-m" class="btn-icon p-1.5">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
+      </div>
+    </div>
+
+    <nav class="mobile-dock scroll-thin" aria-label="Mobile navigation">
+      ${allTabs.map((t) => `
+        <button data-tab="${t.id}" class="dock-btn ${activeTab === t.id ? 'active' : ''}">
+          ${t.icon}
+          <span>${t.short || t.label.slice(0, 6)}</span>
+        </button>
+      `).join('')}
+    </nav>
   `;
 }
 
@@ -1787,7 +1847,7 @@ function render() {
     review: renderReview,
     groceries: renderGroceries
   };
-  document.getElementById('app').innerHTML = renderHeader() + (views[activeTab] || renderOverview)();
+  document.getElementById('app').innerHTML = `<div class="shell">${renderHeader()}<main class="main-stage">${(views[activeTab] || renderOverview)()}</main></div>`;
   bindEvents();
   if (activeTab === 'overview') {
     holo.mount(document.getElementById('holo-canvas'), () => state, (tab) => { activeTab = tab; render(); }, isHabitDone);
@@ -1798,9 +1858,17 @@ function render() {
 
 function bindEvents() {
   document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
+  document.getElementById('btn-theme-m')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-cmd')?.addEventListener('click', openCmd);
+  document.getElementById('btn-cmd-m')?.addEventListener('click', openCmd);
   document.getElementById('btn-undo')?.addEventListener('click', performUndo);
   document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
+  document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
+  document.getElementById('btn-rail-toggle')?.addEventListener('click', () => {
+    railCollapsed = !railCollapsed;
+    localStorage.setItem('batcomputer_rail_collapsed', railCollapsed ? '1' : '0');
+    render();
+  });
   document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { holoFullscreen = false; activeTab = b.dataset.tab; render(); }; });
 
   // Heatmap tooltip
