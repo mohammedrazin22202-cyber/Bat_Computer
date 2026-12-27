@@ -119,7 +119,7 @@ html[data-theme="light"] #scene-bg {
   background:
     radial-gradient(ellipse 90% 70% at 72% 18%, rgba(244, 196, 48, 0.06), transparent 55%),
     radial-gradient(ellipse 80% 70% at 15% 10%, rgba(239, 68, 68, 0.08), transparent 52%),
-    linear-gradient(180deg, rgba(6, 7, 10, 0.62) 0%, rgba(5, 6, 9, 0.80) 48%, rgba(4, 5, 7, 0.94) 100%);
+    linear-gradient(180deg, rgba(6, 7, 10, 0.44) 0%, rgba(5, 6, 9, 0.66) 50%, rgba(4, 5, 7, 0.88) 100%);
 }
 html[data-theme="light"] #scene-scrim {
   background: linear-gradient(180deg, rgba(245, 244, 240, 0.86) 0%, rgba(242, 240, 234, 0.94) 100%);

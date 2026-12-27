@@ -1328,12 +1328,12 @@ function renderTraining() {
 
   return `
     <div class="space-y-5 fade-in">
-      <!-- Full-bleed Photographic Crucible Banner -->
-      <section class="training-hero p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center min-h-[380px]">
-        <div class="lg:col-span-7 space-y-5 relative z-10">
+      <!-- Full-bleed Unobstructed Photographic Crucible Banner -->
+      <section class="training-hero p-7 sm:p-10 min-h-[340px] flex flex-col justify-between gap-8">
+        <div class="max-w-xl space-y-5 relative z-10">
           <div class="space-y-1.5">
             <p class="mono text-[11px] uppercase tracking-[0.22em] text-[var(--amber)]">Training Doctrine · Stage ${doc.stage.num}</p>
-            <h2 class="display text-4xl sm:text-6xl font-bold tracking-[0.04em] leading-none">${esc(doc.stage.name)}</h2>
+            <h2 class="display text-5xl sm:text-6xl font-bold tracking-[0.04em] leading-none">${esc(doc.stage.name)}</h2>
             <p class="text-sm text-[var(--text-sec)] max-w-md">${esc(doc.stage.req)}</p>
           </div>
           <div class="pl-4 border-l-2 border-[var(--crimson)] space-y-2 max-w-lg">
@@ -1344,29 +1344,31 @@ function renderTraining() {
               <button id="btn-open-audit-tr" class="btn-secondary px-4 py-2 text-xs font-medium backdrop-blur-sm">Nightly Audit</button>
             </div>
           </div>
-          <div class="flex flex-wrap gap-x-6 gap-y-2 pt-3 border-t border-[var(--line)]">
-            ${stages.map(([num, name, desc]) => `
-              <div class="${doc.stage.num === num ? 'opacity-100' : 'opacity-45'}">
-                <p class="mono text-[10px] ${doc.stage.num === num ? 'text-[var(--amber)] font-semibold' : 'text-[var(--text-dim)]'}">0${['I','II','III','IV'].indexOf(num)+1} · ${name.toUpperCase()}</p>
-                <p class="text-[11px] text-[var(--text-sec)]">${desc}</p>
-              </div>
-            `).join('')}
-          </div>
         </div>
+        <div class="flex flex-wrap gap-x-8 gap-y-2 pt-4 border-t border-[var(--line)] relative z-10 max-w-2xl">
+          ${stages.map(([num, name, desc]) => `
+            <div class="${doc.stage.num === num ? 'opacity-100' : 'opacity-45'}">
+              <p class="mono text-[10px] ${doc.stage.num === num ? 'text-[var(--amber)] font-semibold' : 'text-[var(--text-dim)]'}">0${['I','II','III','IV'].indexOf(num)+1} · ${name.toUpperCase()}</p>
+              <p class="text-[11px] text-[var(--text-sec)]">${desc}</p>
+            </div>
+          `).join('')}
+        </div>
+      </section>
 
-        <div class="lg:col-span-5 flex flex-col items-center gap-4 relative z-10 p-4 rounded-2xl bg-[var(--glass)] backdrop-blur-xl border border-[var(--line)]">
-          ${svgRadar4(doc.pillars)}
-          <div class="grid grid-cols-2 gap-x-4 gap-y-2 w-full px-1 pt-2 border-t border-[var(--line-soft)]">
-            ${doc.pillars.map((p) => `
-              <div>
-                <div class="flex justify-between mono text-[11px]">
-                  <span class="text-[var(--text-sec)]">${p.key}</span>
-                  <span class="font-semibold ${p.key === doc.weakest.key ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${p.score}%</span>
-                </div>
-                <p class="text-[10px] text-[var(--text-dim)] truncate mt-0.5">${esc(p.detail)}</p>
+      <!-- 4-Pillar Radar + Breakdown -->
+      <section class="panel p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div class="lg:col-span-5">${svgRadar4(doc.pillars)}</div>
+        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4">
+          ${doc.pillars.map((p) => `
+            <div class="space-y-1.5 pb-3 border-b border-[var(--line-soft)]">
+              <div class="flex justify-between mono text-xs">
+                <span class="font-semibold text-[var(--text)]">${p.key}</span>
+                <span class="font-semibold ${p.key === doc.weakest.key ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${p.score}%</span>
               </div>
-            `).join('')}
-          </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${p.score}%;background:${p.key === doc.weakest.key ? 'var(--crimson)' : 'var(--amber)'};"></div></div>
+              <p class="text-xs text-[var(--text-dim)]">${esc(p.detail)}</p>
+            </div>
+          `).join('')}
         </div>
       </section>
 
