@@ -1287,23 +1287,23 @@ function computeDoctrine() {
 }
 
 function svgRadar4(pillars) {
-  const s = 230, c = s / 2, r = 82;
+  const w = 310, h = 216, cx = w / 2, cy = h / 2, r = 74;
   const pt = (idx, pct) => {
     const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]; // top=BODY, right=MIND, bottom=CRAFT, left=DISCIPLINE
     const rad = (Math.max(8, pct) / 100) * r;
-    return [c + Math.cos(angles[idx]) * rad, c + Math.sin(angles[idx]) * rad];
+    return [cx + Math.cos(angles[idx]) * rad, cy + Math.sin(angles[idx]) * rad];
   };
   const ringPoly = (ratio) => [0, 1, 2, 3].map((i) => pt(i, ratio * 100).map((n) => n.toFixed(1)).join(',')).join(' ');
   const dataPoly = pillars.map((p, i) => pt(i, p.score).map((n) => n.toFixed(1)).join(',')).join(' ');
-  const labelPos = [[c, 18], [s - 10, c + 4], [c, s - 10], [10, c + 4]];
-  const anchors = ['middle', 'end', 'middle', 'start'];
+  const labelPos = [[cx, 16], [cx + r + 10, cy + 4], [cx, h - 8], [cx - r - 10, cy + 4]];
+  const anchors = ['middle', 'start', 'middle', 'end'];
 
-  return `<svg viewBox="0 0 ${s} ${s}" class="w-full max-w-[235px] mx-auto">
+  return `<svg viewBox="0 0 ${w} ${h}" class="w-full max-w-[310px] mx-auto">
     <polygon points="${ringPoly(1)}" fill="none" stroke="var(--hairline-strong)" stroke-width="1"/>
     <polygon points="${ringPoly(0.66)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
     <polygon points="${ringPoly(0.33)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
-    <line x1="${c}" y1="${c - r}" x2="${c}" y2="${c + r}" stroke="var(--hairline)" stroke-width="1"/>
-    <line x1="${c - r}" y1="${c}" x2="${c + r}" y2="${c}" stroke="var(--hairline)" stroke-width="1"/>
+    <line x1="${cx}" y1="${cy - r}" x2="${cx}" y2="${cy + r}" stroke="var(--hairline)" stroke-width="1"/>
+    <line x1="${cx - r}" y1="${cy}" x2="${cx + r}" y2="${cy}" stroke="var(--hairline)" stroke-width="1"/>
     <polygon points="${dataPoly}" fill="rgba(224,49,49,0.22)" stroke="var(--amber)" stroke-width="2"/>
     ${pillars.map((p, i) => {
       const [x, y] = pt(i, p.score);
