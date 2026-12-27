@@ -1287,7 +1287,7 @@ function computeDoctrine() {
 }
 
 function svgRadar4(pillars) {
-  const w = 310, h = 216, cx = w / 2, cy = h / 2, r = 74;
+  const w = 360, h = 216, cx = w / 2, cy = h / 2, r = 72;
   const pt = (idx, pct) => {
     const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]; // top=BODY, right=MIND, bottom=CRAFT, left=DISCIPLINE
     const rad = (Math.max(8, pct) / 100) * r;
@@ -1298,7 +1298,7 @@ function svgRadar4(pillars) {
   const labelPos = [[cx, 16], [cx + r + 10, cy + 4], [cx, h - 8], [cx - r - 10, cy + 4]];
   const anchors = ['middle', 'start', 'middle', 'end'];
 
-  return `<svg viewBox="0 0 ${w} ${h}" class="w-full max-w-[310px] mx-auto">
+  return `<svg viewBox="0 0 ${w} ${h}" class="w-full max-w-[360px] mx-auto overflow-visible">
     <polygon points="${ringPoly(1)}" fill="none" stroke="var(--hairline-strong)" stroke-width="1"/>
     <polygon points="${ringPoly(0.66)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
     <polygon points="${ringPoly(0.33)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
