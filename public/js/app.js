@@ -1,7 +1,7 @@
 import {
   isoDate, parseIso, addDays, getMonday, getWeekKey, getWeekDays,
   formatShortDate, formatLongDate, daysUntil, uid, esc, formatTimer,
-  svgRing, svgAreaChart, ICONS
+  svgRing, svgAreaChart, ICONS, dailyPrinciple, timeToCutoff
 } from './utils.js';
 import { SyncClient } from './api.js';
 import { Holo3D } from './holo3d.js';
@@ -103,6 +103,120 @@ function computeStats() {
 
   const bestStreak = state.habits.reduce((m, h) => Math.max(m, streaks(h).current), 0);
   return { totalTodos, doneTodos, todoPct, habitPct, goalPct, bestStreak, overall: Math.round(todoPct * 0.35 + habitPct * 0.35 + goalPct * 0.30) };
+}
+
+function getNonNegotiable() {
+  const pinnedId = state.meta?.nonNegotiableId;
+  if (pinnedId) {
+    const found = state.todos.find((t) => t.id === pinnedId);
+    if (found) return found;
+  }
+  return state.todos
+    .filter((t) => !t.completed)
+    .sort((a, b) => ({ critical: 0, high: 1, standard: 2 }[a.priority] ?? 2) - ({ critical: 0, high: 1, standard: 2 }[b.priority] ?? 2))[0] || null;
+}
+
+async function setNonNegotiable(id) {
+  state.meta = { ...(state.meta || {}), nonNegotiableId: id };
+  render();
+  await sync.send('PATCH', '/api/meta', { nonNegotiableId: id }, state);
+  toast('Locked as tonight’s Non-Negotiable');
+}
+
+function computeVulnerabilities() {
+  const todayKey = isoDate(new Date());
+  const cutoff = timeToCutoff(23, 0);
+  const issues = [];
+
+  const nn = getNonNegotiable();
+  if (nn && !nn.completed) {
+    issues.push({ severity: 'high', label: `Non-Negotiable open: ${nn.title}`, action: 'focus', id: nn.id, cta: 'Focus' });
+  }
+
+  const urgentOpen = state.todos.filter((t) => !t.completed && t.priority === 'critical').length;
+  if (urgentOpen > 0) {
+    issues.push({ severity: 'critical', label: `${urgentOpen} urgent directive${urgentOpen > 1 ? 's' : ''} unresolved tonight`, action: 'tab', tab: 'today', cta: 'Open' });
+  }
+
+  state.habits.forEach((h) => {
+    const val = Number((h.logs || {})[todayKey] || 0);
+    if (val < Number(h.target || 1)) {
+      const s = streaks(h).current;
+      issues.push({
+        severity: s > 0 ? 'critical' : 'warn',
+        label: s > 0 ? `${h.name} (${s}d streak at risk — ${val}/${h.target} ${h.unit})` : `${h.name} incomplete (${val}/${h.target} ${h.unit})`,
+        action: 'habit',
+        id: h.id,
+        delta: h.step || 1,
+        cta: `+${h.step || 1}`
+      });
+    }
+  });
+
+  if (cutoff.passed) {
+    issues.push({ severity: 'critical', label: 'Past 23:00 sleep cutoff — close session and recover', action: 'audit', cta: 'Audit' });
+  }
+
+  const verdict = issues.length === 0
+    ? 'Zero exposures. Standard met.'
+    : issues.some((i) => i.severity === 'critical')
+      ? `${issues.length} exposure${issues.length > 1 ? 's' : ''} open. Fix tonight.`
+      : `${issues.length} gap${issues.length > 1 ? 's' : ''} remaining before 23:00.`;
+
+  return { issues, verdict, cutoff };
+}
+
+function openNightlyAuditModal() {
+  const todayKey = isoDate(new Date());
+  const nn = getNonNegotiable();
+  const missed = state.habits.filter((h) => !isHabitDone(h, todayKey));
+  const openTasks = state.todos.filter((t) => !t.completed);
+  openModal({
+    title: 'Nightly Shutdown Audit',
+    submitLabel: 'Commit Debrief',
+    maxWidth: 'max-w-lg',
+    bodyHtml: `
+      <div class="panel-inset p-3.5 space-y-1">
+        <p class="mono text-[10px] uppercase tracking-widest text-[var(--crimson)]">Non-Negotiable Check</p>
+        <p class="text-sm font-medium">${nn ? esc(nn.title) : 'None locked today.'}</p>
+        <p class="mono text-xs ${nn?.completed ? 'text-[var(--ok)]' : 'text-[var(--amber)]'}">${nn ? (nn.completed ? 'STATUS: EXECUTED' : 'STATUS: INCOMPLETE — NO EXCUSES') : 'Pick one before tomorrow.'}</p>
+      </div>
+      <div class="space-y-1.5">
+        <p class="mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Missed Today (${missed.length})</p>
+        ${missed.length ? missed.map((h) => `<div class="panel-inset px-3 py-2 flex items-center justify-between text-xs">
+          <span>${esc(h.name)} (${Number((h.logs || {})[todayKey] || 0)}/${h.target} ${esc(h.unit)})</span>
+          <span class="mono text-[var(--crimson)]">EXPOSED</span>
+        </div>`).join('') : `<p class="mono text-xs text-[var(--ok)]">All protocols closed.</p>`}
+      </div>
+      <label class="block mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Tomorrow’s Single Non-Negotiable
+        <select name="nextId" class="field w-full px-2.5 py-2 text-xs mt-1.5">
+          <option value="">Keep current</option>
+          ${openTasks.map((t) => `<option value="${esc(t.id)}" ${t.id === state.meta?.nonNegotiableId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}
+        </select>
+      </label>
+      <label class="block mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Root Cause / One Lesson (No Excuses)
+        <textarea name="lesson" rows="2" placeholder="What caused today’s miss? How do you prevent it tomorrow?" class="field w-full p-2.5 text-xs mt-1.5"></textarea>
+      </label>
+    `,
+    onSubmit: async (fd) => {
+      const nextId = String(fd.get('nextId') || '');
+      const lesson = String(fd.get('lesson') || '').trim();
+      if (nextId) {
+        state.meta = { ...(state.meta || {}), nonNegotiableId: nextId };
+        await sync.send('PATCH', '/api/meta', { nonNegotiableId: nextId }, state);
+      }
+      if (lesson) {
+        const latest = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
+        if (latest) {
+          latest.didntGoWell = latest.didntGoWell || [];
+          latest.didntGoWell.unshift({ id: uid('ri'), text: `[${todayKey}] ${lesson}` });
+          await sync.send('PATCH', `/api/reviews/${latest.id}`, { didntGoWell: latest.didntGoWell }, state);
+        }
+      }
+      render();
+      toast('Nightly audit logged. Lights out by 23:00.');
+    }
+  });
 }
 
 function goalPaceText(g) {
@@ -235,7 +349,9 @@ function renderOverview() {
     .filter((t) => !t.completed)
     .sort((a, b) => ({ critical: 0, high: 1, standard: 2 }[a.priority] ?? 2) - ({ critical: 0, high: 1, standard: 2 }[b.priority] ?? 2));
   const latestRev = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
-  const daysLeft = Math.max(0, daysUntil('2027-12-31'));
+  const vuln = computeVulnerabilities();
+  const nn = getNonNegotiable();
+  const principle = dailyPrinciple();
 
   const today = new Date();
   const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -251,14 +367,14 @@ function renderOverview() {
     <div class="space-y-5 fade-in">
       <!-- Widescreen Cinematic Batcave Glass Console -->
       <section class="batcave-hero reg-frame holo-box ${holoFullscreen ? 'fullscreen' : 'min-h-[296px] lg:min-h-[308px]'} grid grid-cols-1 lg:grid-cols-12">
-        <div class="${holoFullscreen ? 'hidden' : 'lg:col-span-5'} p-5 flex flex-col justify-between gap-4 relative z-10 border-b lg:border-b-0 lg:border-r border-[var(--hairline)]">
+        <div class="${holoFullscreen ? 'hidden' : 'lg:col-span-5'} p-5 flex flex-col justify-between gap-3.5 relative z-10 border-b lg:border-b-0 lg:border-r border-[var(--hairline)]">
           <div>
-            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">Wayne Enterprises // Field Console</p>
+            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">${esc(vuln.verdict)}</p>
             <div class="flex items-baseline gap-4 mt-2">
               <span class="display text-5xl sm:text-6xl font-bold leading-none text-[var(--text)]">${st.overall}<span class="text-2xl text-[var(--amber)]">%</span></span>
               <div class="mono text-[11px] uppercase tracking-wider text-[var(--text-sec)] leading-snug">
                 <div>Operational</div>
-                <div class="text-[var(--text-dim)]">Readiness // 2027</div>
+                <div class="text-[var(--text-dim)]">“${esc(principle)}”</div>
               </div>
             </div>
           </div>
@@ -276,13 +392,14 @@ function renderOverview() {
             }).join('')}
           </div>
 
-          <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
             <div class="flex gap-1">
               ${[['emblem', 'Emblem'], ['city', 'Gotham Map'], ['data', 'Telemetry']].map(([m, l]) => `
                 <button data-holo-mode="${m}" class="px-2.5 py-1 mono text-[10px] uppercase tracking-wider border cursor-pointer transition ${holo.mode === m ? 'border-[var(--amber)] bg-[var(--amber-soft)] text-[var(--amber)]' : 'border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)]'}">${l}</button>
               `).join('')}
             </div>
             <div class="flex gap-1">
+              <button id="btn-audit" class="px-2.5 py-1 mono text-[10px] uppercase tracking-wider border border-[var(--crimson-line)] bg-[var(--crimson-soft)] text-[var(--crimson)] cursor-pointer hover:brightness-110">Audit</button>
               <button id="holo-reset" class="px-2 py-1 mono text-[10px] uppercase border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Reset</button>
               <button id="holo-full" class="p-1.5 border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--amber)] cursor-pointer" title="Toggle fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
             </div>
@@ -301,10 +418,10 @@ function renderOverview() {
         </div>
       </section>
 
-      <!-- Flat Hairline KPI Ribbon (Zero Cheap SaaS Boxes) -->
+      <!-- Flat Hairline KPI Ribbon -->
       <div class="kpi-ribbon">
         <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Directives Done</p>
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Directives Closed</p>
           <p class="display text-3xl font-bold mt-1 text-[var(--text)]">${st.doneTodos}<span class="text-lg text-[var(--text-dim)] font-normal">/${st.totalTodos}</span></p>
         </div>
         <div class="kpi-cell">
@@ -312,54 +429,59 @@ function renderOverview() {
           <p class="display text-3xl font-bold mt-1 text-[var(--amber)]">${st.habitPct}<span class="text-lg">%</span></p>
         </div>
         <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Active Streak</p>
-          <p class="display text-3xl font-bold mt-1 text-[var(--text)]">${st.bestStreak}<span class="text-lg text-[var(--text-dim)]">D</span></p>
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Exposures Open</p>
+          <p class="display text-3xl font-bold mt-1 ${vuln.issues.length ? 'text-[var(--crimson)]' : 'text-[var(--ok)]'}">${vuln.issues.length}</p>
         </div>
         <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">2027 Horizon</p>
-          <p class="display text-3xl font-bold mt-1 text-[var(--crimson)]">${daysLeft}<span class="text-lg text-[var(--text-dim)]">D</span></p>
+          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Cutoff 23:00</p>
+          <p class="display text-2xl sm:text-3xl font-bold mt-1 ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
         </div>
       </div>
 
-      <!-- Active Directives + Quick Protocols -->
+      <!-- The Non-Negotiable + Live Vulnerability Scan -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section class="lg:col-span-7 panel reg-frame p-5 space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Active Directives</h2>
+            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Non-Negotiable & Directives</h2>
             <button data-tab="today" class="mono text-[11px] uppercase tracking-wider text-[var(--amber)] hover:underline cursor-pointer">Open Ledger →</button>
           </div>
           <div class="cinema-rule"></div>
+          ${nn ? `
+            <div class="panel-inset row-urgent px-4 py-3 flex items-center gap-3">
+              <button data-toggle-todo="${nn.id}" class="check ${nn.completed ? 'on' : ''}">${nn.completed ? ICONS.check : ''}</button>
+              <div class="flex-1 min-w-0">
+                <p class="mono text-[10px] uppercase tracking-widest text-[var(--crimson)]">#1 Non-Negotiable Tonight</p>
+                <p class="text-sm font-semibold truncate ${nn.completed ? 'line-through text-[var(--text-dim)]' : ''}">${esc(nn.title)}</p>
+              </div>
+              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-2.5 py-1 text-[10px]">Execute</button>` : `<span class="mono text-[10px] text-[var(--ok)]">DONE</span>`}
+            </div>
+          ` : ''}
           <div class="space-y-1.5">
-            ${openTodos.slice(0, 4).map((t) => `
-              <div class="panel-inset ${t.priority === 'critical' ? 'row-urgent' : ''} px-3.5 py-2.5 flex items-center gap-3">
+            ${openTodos.filter((t) => t.id !== nn?.id).slice(0, 3).map((t) => `
+              <div class="panel-inset px-3.5 py-2.5 flex items-center gap-3">
                 <button data-toggle-todo="${t.id}" class="check" aria-label="Complete ${esc(t.title)}"></button>
                 <span class="text-sm flex-1 min-w-0 truncate">${esc(t.title)}</span>
                 ${priorityPill(t.priority)}
+                <button data-lock-nn="${t.id}" class="btn-secondary px-1.5 py-0.5 text-[10px]" title="Lock as #1 Non-Negotiable">#1</button>
                 <button data-focus-todo="${t.id}" class="btn-icon p-1.5" title="Start focus timer">${ICONS.timer}</button>
               </div>
-            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-5 text-center uppercase">All directives closed.</p>`}
+            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-3 text-center uppercase">Secondary queue clear.</p>`}
           </div>
         </section>
 
         <section class="lg:col-span-5 panel p-5 space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Daily Conditioning</h2>
-            <button data-tab="habits" class="mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Matrix →</button>
+            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--crimson)]">Exposure Scan</h2>
+            <span class="mono text-[10px] uppercase text-[var(--text-dim)]">${vuln.issues.length} FLAG${vuln.issues.length === 1 ? '' : 'S'}</span>
           </div>
           <div class="cinema-rule"></div>
-          <div class="grid grid-cols-2 gap-2">
-            ${state.habits.slice(0, 4).map((h) => {
-              const val = Number((h.logs || {})[todayKey] || 0);
-              const done = val >= Number(h.target || 1);
-              return `<button data-step-habit="${h.id}" data-delta="${h.step || 1}" class="panel-inset panel-interactive p-3 text-left cursor-pointer space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="display text-xs font-bold tracking-wider">${esc(h.name)}</span>
-                  <span class="mono text-[11px] ${done ? 'text-[var(--ok)]' : 'text-[var(--amber)]'}">+${h.step || 1}</span>
-                </div>
-                <div class="mono text-sm font-semibold">${val}<span class="text-[11px] text-[var(--text-dim)]"> / ${h.target} ${esc(h.unit)}</span></div>
-                <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round((val / Math.max(0.1, Number(h.target || 1))) * 100))}%;background:${done ? 'var(--ok)' : 'var(--amber)'};"></div></div>
-              </button>`;
-            }).join('')}
+          <div class="space-y-2">
+            ${vuln.issues.length ? vuln.issues.slice(0, 5).map((iss) => `
+              <div class="panel-inset px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <span class="min-w-0 truncate ${iss.severity === 'critical' ? 'text-[var(--text)]' : 'text-[var(--text-sec)]'}">${esc(iss.label)}</span>
+                <button data-vuln-action="${iss.action}" data-vuln-id="${esc(iss.id || '')}" data-vuln-tab="${esc(iss.tab || '')}" data-vuln-delta="${iss.delta || 1}" class="btn-secondary px-2 py-0.5 text-[10px] shrink-0 uppercase">${esc(iss.cta)}</button>
+              </div>
+            `).join('') : `<div class="panel-inset p-5 text-center mono text-xs text-[var(--ok)] uppercase tracking-wider">No exposures detected. Hold the standard.</div>`}
           </div>
         </section>
       </div>
@@ -845,11 +967,16 @@ function renderReview() {
   if (reviews.length && !reviews.find((r) => r.id === selectedReviewId)) selectedReviewId = reviews[0].id;
   const active = reviews.find((r) => r.id === selectedReviewId);
   let weekHitPct = 0;
+  let weakest = null;
   if (active?.weekKey) {
     const mon = parseIso(active.weekKey);
     const keys = [0, 1, 2, 3, 4, 5, 6].map((i) => isoDate(addDays(mon, i)));
     let hits = 0;
-    state.habits.forEach((h) => keys.forEach((k) => { if (isHabitDone(h, k)) hits += 1; }));
+    state.habits.forEach((h) => {
+      const hHits = keys.filter((k) => isHabitDone(h, k)).length;
+      hits += hHits;
+      if (!weakest || hHits < weakest.hits) weakest = { name: h.name, hits: hHits };
+    });
     weekHitPct = state.habits.length ? Math.round((hits / (state.habits.length * 7)) * 100) : 0;
   }
 
@@ -858,21 +985,22 @@ function renderReview() {
       <div class="panel p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="text-base font-semibold">Weekly review</h2>
-            <p class="text-xs text-[var(--text-muted)]">What went well, what didn't, and your top 3 for next week.</p>
+            <h2 class="display text-base font-bold tracking-[0.14em]">After-Action Debrief</h2>
+            <p class="text-xs text-[var(--text-muted)]">Own every miss. Identify the root cause. Set the next 3 non-negotiables.</p>
           </div>
-          <button id="btn-new-review" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} New review</button>
+          <button id="btn-new-review" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} New debrief</button>
         </div>
         <div class="flex gap-1.5 overflow-x-auto scroll-thin pb-1">
-          ${reviews.map((r) => `<button data-sel-review="${r.id}" class="px-3 py-1.5 rounded-lg text-xs border whitespace-nowrap cursor-pointer ${r.id === selectedReviewId ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'border-[var(--border)] text-[var(--text-muted)]'}">${esc(r.label || r.weekKey)} · ${esc(r.weekKey)}</button>`).join('')}
+          ${reviews.map((r) => `<button data-sel-review="${r.id}" class="px-3 py-1.5 text-xs border whitespace-nowrap cursor-pointer ${r.id === selectedReviewId ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'border-[var(--border)] text-[var(--text-muted)]'}">${esc(r.label || r.weekKey)} · ${esc(r.weekKey)}</button>`).join('')}
         </div>
       </div>
 
-      ${!active ? `<div class="panel p-10 text-center text-sm text-[var(--text-muted)]">No reviews yet.</div>` : `
+      ${!active ? `<div class="panel p-10 text-center text-sm text-[var(--text-muted)]">No debriefs yet.</div>` : `
         <div class="panel p-4 flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-4 text-xs text-[var(--text-secondary)]">
-            <span>Habit rate: <strong class="mono text-[var(--text)]">${weekHitPct}%</strong></span>
-            <span>Tasks done: <strong class="mono text-[var(--text)]">${state.todos.filter((t) => t.completed).length}/${state.todos.length}</strong></span>
+          <div class="flex items-center gap-4 text-xs text-[var(--text-secondary)] flex-wrap">
+            <span>Execution: <strong class="mono text-[var(--text)]">${weekHitPct}%</strong></span>
+            <span>Closed: <strong class="mono text-[var(--text)]">${state.todos.filter((t) => t.completed).length}/${state.todos.length}</strong></span>
+            ${weakest ? `<span>Weakest link: <strong class="mono text-[var(--crimson)]">${esc(weakest.name)} (${weakest.hits}/7)</strong></span>` : ''}
           </div>
           <div class="flex items-center gap-3">
             <label class="flex items-center gap-2 text-xs text-[var(--text-muted)]">
@@ -887,9 +1015,9 @@ function renderReview() {
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           ${[
-            ['wentWell', 'Went well', 'Add a win...'],
-            ['didntGoWell', "Didn't go well", 'Add a friction point...'],
-            ['topThree', 'Top 3 next week', 'Add priority...']
+            ['wentWell', 'What held', 'What executed cleanly...'],
+            ['didntGoWell', 'Root cause of failure', 'Where you slipped & why...'],
+            ['topThree', 'Next 3 non-negotiables', 'Set non-negotiable...']
           ].map(([field, title, ph]) => `
             <div class="panel p-4 flex flex-col gap-3">
               <div class="flex items-center justify-between">
@@ -1430,6 +1558,17 @@ function bindEvents() {
     document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
+    document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
+    document.querySelectorAll('[data-lock-nn]').forEach((b) => { b.onclick = () => setNonNegotiable(b.dataset.lockNn); });
+    document.querySelectorAll('[data-vuln-action]').forEach((b) => {
+      b.onclick = () => {
+        const act = b.dataset.vulnAction;
+        if (act === 'focus') startFocus(b.dataset.vulnId);
+        else if (act === 'tab') { activeTab = b.dataset.vulnTab; render(); }
+        else if (act === 'habit') stepHabit(b.dataset.vulnId, Number(b.dataset.vulnDelta || 1));
+        else if (act === 'audit') openNightlyAuditModal();
+      };
+    });
     document.getElementById('btn-export')?.addEventListener('click', exportBackup);
     document.getElementById('btn-import')?.addEventListener('click', () => document.getElementById('import-input').click());
     document.querySelectorAll('[data-step-habit]').forEach((b) => { b.onclick = () => stepHabit(b.dataset.stepHabit, Number(b.dataset.delta || 1)); });

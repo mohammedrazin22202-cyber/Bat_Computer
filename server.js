@@ -397,6 +397,7 @@ app.patch('/api/meta', async (req, res) => {
     totalFocusMinutes: req.body.totalFocusMinutes !== undefined ? num(req.body.totalFocusMinutes, 0, 1e7, 0) : undefined,
     focusSessions: req.body.focusSessions !== undefined ? num(req.body.focusSessions, 0, 1e6, 0) : undefined,
     soundEnabled: req.body.soundEnabled !== undefined ? bool(req.body.soundEnabled) : undefined,
+    nonNegotiableId: req.body.nonNegotiableId !== undefined ? str(req.body.nonNegotiableId, 64) : undefined,
     updatedAt: new Date().toISOString()
   });
   try {

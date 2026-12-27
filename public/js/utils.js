@@ -68,6 +68,33 @@ export function formatTimer(sec) {
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
 
+export const BAT_PRINCIPLES = [
+  'Discipline outlasts motivation.',
+  'Preparation removes panic.',
+  'No zero days.',
+  'Control the controllable. Cut the noise.',
+  'Every missed target reveals a flaw in the system.',
+  'Do it tired. Do it anyway.',
+  'One non-negotiable beats ten half-measures.'
+];
+
+export function dailyPrinciple() {
+  const now = new Date();
+  const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
+  return BAT_PRINCIPLES[dayOfYear % BAT_PRINCIPLES.length];
+}
+
+export function timeToCutoff(hour = 23, minute = 0) {
+  const now = new Date();
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0);
+  const diffMs = cutoff - now;
+  if (diffMs <= 0) return { passed: true, label: 'PAST 23:00', hrs: 0, mins: 0 };
+  const minsTotal = Math.floor(diffMs / 60000);
+  const hrs = Math.floor(minsTotal / 60);
+  const mins = minsTotal % 60;
+  return { passed: false, label: `${String(hrs).padStart(2, '0')}H ${String(mins).padStart(2, '0')}M`, hrs, mins };
+}
+
 export function svgRing(pct, size = 60, stroke = 5, color = 'var(--accent)', label = null) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
