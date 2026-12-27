@@ -398,6 +398,20 @@ app.patch('/api/meta', async (req, res) => {
     focusSessions: req.body.focusSessions !== undefined ? num(req.body.focusSessions, 0, 1e6, 0) : undefined,
     soundEnabled: req.body.soundEnabled !== undefined ? bool(req.body.soundEnabled) : undefined,
     nonNegotiableId: req.body.nonNegotiableId !== undefined ? str(req.body.nonNegotiableId, 64) : undefined,
+    codeRules: Array.isArray(req.body.codeRules)
+      ? req.body.codeRules.slice(0, 12).map((r) => ({
+          id: sanitizeId(r?.id) || uid('rule'),
+          text: str(r?.text, 140),
+          logs: validateLogs(r?.logs)
+        })).filter((r) => r.text.length > 0)
+      : undefined,
+    contingencies: Array.isArray(req.body.contingencies)
+      ? req.body.contingencies.slice(0, 20).map((c) => ({
+          id: sanitizeId(c?.id) || uid('if'),
+          trigger: str(c?.trigger, 180),
+          response: str(c?.response, 220)
+        })).filter((c) => c.trigger.length > 0 && c.response.length > 0)
+      : undefined,
     updatedAt: new Date().toISOString()
   });
   try {

@@ -283,6 +283,7 @@ function renderHeader() {
 
   const tabs = [
     { id: 'overview', label: 'Overview', icon: ICONS.overview },
+    { id: 'training', label: 'Training', icon: ICONS.goals },
     { id: 'today', label: 'Today', icon: ICONS.today, count: openTodos },
     { id: 'calendar', label: 'Calendar', icon: ICONS.calendar },
     { id: 'habits', label: 'Habits', icon: ICONS.habits, count: st.bestStreak ? `${st.bestStreak}d` : '' },
@@ -1205,10 +1206,232 @@ function renderFocus() {
   });
 }
 
+// ---------- Training Doctrine: How Batman Would Train Young Bruce ----------
+const DEFAULT_CODE_RULES = [
+  { id: 'rule-1', text: 'Lights out by 23:00 — protect recovery.', logs: {} },
+  { id: 'rule-2', text: 'Never miss the same protocol twice in a row.', logs: {} },
+  { id: 'rule-3', text: 'No feeds or scrolling before the first task is closed.', logs: {} },
+  { id: 'rule-4', text: 'Train hard or walk 45 minutes — no exceptions.', logs: {} },
+  { id: 'rule-5', text: 'Close every night with an honest written audit.', logs: {} }
+];
+
+const DEFAULT_CONTINGENCIES = [
+  { id: 'if-1', trigger: 'I feel too tired to run or train', response: 'Lace up anyway and complete 10 controlled minutes. Momentum decides.' },
+  { id: 'if-2', trigger: 'Work or errands run past 19:00', response: 'Drop every secondary task. Execute the #1 Non-Negotiable only.' },
+  { id: 'if-3', trigger: 'I missed a habit yesterday', response: 'Schedule it first tomorrow morning. Never allow two misses back-to-back.' },
+  { id: 'if-4', trigger: 'I reach for my phone after 22:30', response: 'Leave it outside the bedroom on charge. Lights out at 23:00.' }
+];
+
+function computeDoctrine() {
+  const todayKey = isoDate(new Date());
+  const weekDays = getWeekDays(0);
+  const elapsed = weekDays.filter((d) => d.key <= todayKey);
+  const denom = Math.max(1, elapsed.length);
+
+  const habitWeekPct = (match) => {
+    const h = state.habits.find((x) => match.test(x.name));
+    if (!h) return 50;
+    return Math.round((elapsed.filter((d) => isHabitDone(h, d.key)).length / denom) * 100);
+  };
+  const goalPctOf = (match) => {
+    const g = state.goals.find((x) => match.test(x.title));
+    if (!g) return 0;
+    return Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
+  };
+
+  const gymPct = habitWeekPct(/gym|workout|run/i);
+  const sleepPct = habitWeekPct(/sleep/i);
+  const waterPct = habitWeekPct(/water|hydrat/i);
+  const readPct = habitWeekPct(/read/i);
+  const runGoal = goalPctOf(/marathon|run/i);
+  const bookGoal = goalPctOf(/book/i);
+  const appGoal = goalPctOf(/app|launch/i);
+  const focusScore = Math.min(100, Math.round((Number(state.meta?.totalFocusMinutes || 0) / 120) * 100));
+
+  const appTasks = state.todos.filter((t) => t.category === 'App' || t.priority === 'critical');
+  const appTaskPct = appTasks.length ? Math.round((appTasks.filter((t) => t.completed).length / appTasks.length) * 100) : 0;
+
+  const rules = state.meta?.codeRules || [];
+  const rulesKept = rules.filter((r) => Number((r.logs || {})[todayKey] || 0) >= 1).length;
+  const rulesPct = rules.length ? Math.round((rulesKept / rules.length) * 100) : 0;
+
+  const overallHabit = computeStats().habitPct;
+  const hasDebrief = state.reviews.length > 0 ? 100 : 30;
+
+  const body = Math.round((gymPct + sleepPct + waterPct + runGoal) / 4);
+  const mind = Math.round((readPct + bookGoal + focusScore) / 3);
+  const craft = Math.round((appGoal * 0.65) + (appTaskPct * 0.35));
+  const discipline = Math.round((overallHabit * 0.5) + (rulesPct * 0.35) + (hasDebrief * 0.15));
+
+  const pillars = [
+    { key: 'BODY', score: body, detail: `Gym ${gymPct}% · Sleep ${sleepPct}% · Water ${waterPct}% · Marathon ${runGoal}%`, order: 'Close hydration and recovery tonight. Strength collapses without sleep.' },
+    { key: 'MIND', score: mind, detail: `Reading ${readPct}% · Books ${bookGoal}% · Focus ${Number(state.meta?.totalFocusMinutes || 0)}/120m`, order: 'Run one uninterrupted focus block and read 30 pages without distractions.' },
+    { key: 'CRAFT', score: craft, detail: `App ${appGoal}% · Critical tasks ${appTaskPct}%`, order: 'Move your #1 build directive forward before opening anything secondary.' },
+    { key: 'DISCIPLINE', score: discipline, detail: `Code ${rulesKept}/${rules.length} kept · Habits ${overallHabit}%`, order: 'Keep every rule in your Code today. Integrity is built in private.' }
+  ];
+
+  const weakest = [...pillars].sort((a, b) => a.score - b.score)[0];
+  const avg = Math.round((body + mind + craft + discipline) / 4);
+  const bestStreak = computeStats().bestStreak;
+
+  let stage = { num: 'I', name: 'Year Zero', req: 'Hit 50% pillar avg + 5d streak to advance.' };
+  if (body >= 75 && mind >= 75 && craft >= 75 && discipline >= 75) {
+    stage = { num: 'IV', name: 'The Knight', req: 'All four pillars at peak standard. Maintain.' };
+  } else if (avg >= 65 && body >= 45 && mind >= 45 && craft >= 45 && discipline >= 45 && state.reviews.length >= 1) {
+    stage = { num: 'III', name: 'The Detective', req: 'Raise all 4 pillars to 75%+ to reach Stage IV.' };
+  } else if (avg >= 50 && bestStreak >= 5) {
+    stage = { num: 'II', name: 'Discipline', req: 'Reach 65% avg with no pillar under 45% to advance.' };
+  }
+
+  return { pillars, weakest, avg, stage, rulesKept, rulesTotal: rules.length };
+}
+
+function svgRadar4(pillars) {
+  const s = 230, c = s / 2, r = 82;
+  const pt = (idx, pct) => {
+    const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]; // top=BODY, right=MIND, bottom=CRAFT, left=DISCIPLINE
+    const rad = (Math.max(8, pct) / 100) * r;
+    return [c + Math.cos(angles[idx]) * rad, c + Math.sin(angles[idx]) * rad];
+  };
+  const ringPoly = (ratio) => [0, 1, 2, 3].map((i) => pt(i, ratio * 100).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const dataPoly = pillars.map((p, i) => pt(i, p.score).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const labelPos = [[c, 18], [s - 10, c + 4], [c, s - 10], [10, c + 4]];
+  const anchors = ['middle', 'end', 'middle', 'start'];
+
+  return `<svg viewBox="0 0 ${s} ${s}" class="w-full max-w-[235px] mx-auto">
+    <polygon points="${ringPoly(1)}" fill="none" stroke="var(--hairline-strong)" stroke-width="1"/>
+    <polygon points="${ringPoly(0.66)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
+    <polygon points="${ringPoly(0.33)}" fill="none" stroke="var(--hairline)" stroke-width="1"/>
+    <line x1="${c}" y1="${c - r}" x2="${c}" y2="${c + r}" stroke="var(--hairline)" stroke-width="1"/>
+    <line x1="${c - r}" y1="${c}" x2="${c + r}" y2="${c}" stroke="var(--hairline)" stroke-width="1"/>
+    <polygon points="${dataPoly}" fill="rgba(224,49,49,0.22)" stroke="var(--amber)" stroke-width="2"/>
+    ${pillars.map((p, i) => {
+      const [x, y] = pt(i, p.score);
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="var(--amber)"/>`;
+    }).join('')}
+    ${pillars.map((p, i) => `<text x="${labelPos[i][0]}" y="${labelPos[i][1]}" text-anchor="${anchors[i]}" fill="var(--text-sec)" font-size="10" font-family="Consolas, monospace">${p.key} ${p.score}%</text>`).join('')}
+  </svg>`;
+}
+
+function renderTraining() {
+  const doc = computeDoctrine();
+  const todayKey = isoDate(new Date());
+  const rules = state.meta?.codeRules || [];
+  const contingencies = state.meta?.contingencies || [];
+  const nn = getNonNegotiable();
+  const stages = [
+    ['I', 'Year Zero', 'Build the base'],
+    ['II', 'Discipline', '50% avg + 5d streak'],
+    ['III', 'The Detective', '65% avg, no weak link'],
+    ['IV', 'The Knight', 'All 4 pillars ≥ 75%']
+  ];
+
+  return `
+    <div class="space-y-5 fade-in">
+      <!-- Crucible Header & Live Daily Order -->
+      <section class="panel reg-frame p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div class="lg:col-span-7 space-y-4">
+          <div class="space-y-1">
+            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">Training Doctrine // Stage ${doc.stage.num}</p>
+            <h2 class="display text-3xl sm:text-4xl font-bold tracking-[0.08em]">${esc(doc.stage.name)}</h2>
+            <p class="text-xs text-[var(--text-sec)]">${esc(doc.stage.req)}</p>
+          </div>
+          <div class="panel-inset row-urgent p-4 space-y-2">
+            <p class="mono text-[10px] uppercase tracking-[0.18em] text-[var(--crimson)]">Today’s Order — Weakest Pillar: ${doc.weakest.key} (${doc.weakest.score}%)</p>
+            <p class="text-sm text-[var(--text)] leading-relaxed">${esc(doc.weakest.order)}</p>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button id="btn-begin-drill" class="btn-primary px-3.5 py-1.5 text-xs">${nn && !nn.completed ? 'Begin Drill (Focus #1)' : 'Start 25m Drill'}</button>
+              <button id="btn-open-audit-tr" class="btn-secondary px-3 py-1.5 text-xs uppercase">Nightly Audit</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+            ${stages.map(([num, name, desc]) => `
+              <div class="panel-inset px-2.5 py-2 ${doc.stage.num === num ? 'border-[var(--amber)] bg-[var(--amber-soft)]' : 'opacity-65'}">
+                <p class="mono text-[10px] ${doc.stage.num === num ? 'text-[var(--amber)]' : 'text-[var(--text-dim)]'}">STAGE ${num}</p>
+                <p class="display text-xs font-bold tracking-wider">${name}</p>
+                <p class="text-[10px] text-[var(--text-dim)]">${desc}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 flex flex-col items-center gap-3">
+          ${svgRadar4(doc.pillars)}
+          <div class="grid grid-cols-2 gap-2 w-full">
+            ${doc.pillars.map((p) => `
+              <div class="panel-inset px-3 py-2">
+                <div class="flex justify-between mono text-[10px]">
+                  <span class="text-[var(--text-sec)]">${p.key}</span>
+                  <span class="${p.key === doc.weakest.key ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${p.score}%</span>
+                </div>
+                <p class="text-[10px] text-[var(--text-dim)] truncate mt-0.5">${esc(p.detail)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </section>
+
+      <!-- Personal Code + Contingency Protocols -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section class="lg:col-span-6 panel p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="display text-sm font-bold tracking-[0.14em]">The Code (Kept Promises)</h3>
+              <p class="text-xs text-[var(--text-dim)]">Rules you keep even when nobody is watching.</p>
+            </div>
+            <span class="mono text-xs text-[var(--amber)]">${doc.rulesKept}/${doc.rulesTotal}</span>
+          </div>
+          <div class="cinema-rule"></div>
+          <div class="space-y-1.5">
+            ${rules.map((r) => {
+              const kept = Number((r.logs || {})[todayKey] || 0) >= 1;
+              return `<div class="panel-inset px-3.5 py-2.5 flex items-center gap-3">
+                <button data-toggle-rule="${r.id}" class="check ${kept ? 'on' : ''}">${kept ? ICONS.check : ''}</button>
+                <span class="text-sm flex-1 ${kept ? 'text-[var(--text)]' : 'text-[var(--text-sec)]'}">${esc(r.text)}</span>
+                <button data-del-rule="${r.id}" class="btn-icon btn-icon-danger p-1">${ICONS.x}</button>
+              </div>`;
+            }).join('')}
+          </div>
+          <form id="form-add-rule" class="flex gap-2 pt-2 border-t border-[var(--hairline)]">
+            <input name="text" required placeholder="Add a non-negotiable standard..." class="field px-3 py-2 text-xs flex-1" />
+            <button type="submit" class="btn-primary px-3 py-2 text-xs">+</button>
+          </form>
+        </section>
+
+        <section class="lg:col-span-6 panel p-5 space-y-4">
+          <div>
+            <h3 class="display text-sm font-bold tracking-[0.14em] text-[var(--amber)]">Contingency Protocols (If → Then)</h3>
+            <p class="text-xs text-[var(--text-dim)]">Decide the countermeasure before friction hits.</p>
+          </div>
+          <div class="cinema-rule"></div>
+          <div class="space-y-2">
+            ${contingencies.map((c) => `
+              <div class="panel-inset p-3 flex items-start justify-between gap-2">
+                <div class="space-y-1 text-xs min-w-0">
+                  <p><span class="mono text-[var(--crimson)] uppercase">IF</span> <span class="text-[var(--text)] font-medium">${esc(c.trigger)}</span></p>
+                  <p><span class="mono text-[var(--amber)] uppercase">THEN</span> <span class="text-[var(--text-sec)]">${esc(c.response)}</span></p>
+                </div>
+                <button data-del-cont="${c.id}" class="btn-icon btn-icon-danger p-1 shrink-0">${ICONS.x}</button>
+              </div>
+            `).join('')}
+          </div>
+          <form id="form-add-cont" class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[var(--hairline)]">
+            <input name="trigger" required placeholder="IF (trigger)..." class="field px-3 py-2 text-xs sm:col-span-5" />
+            <input name="response" required placeholder="THEN (response)..." class="field px-3 py-2 text-xs sm:col-span-6" />
+            <button type="submit" class="btn-primary px-3 py-2 text-xs sm:col-span-1">+</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
 // ---------- Command Palette (Ctrl+K) ----------
 function getCommands() {
   return [
     { group: 'Go', label: 'Overview', action: () => { activeTab = 'overview'; render(); } },
+    { group: 'Go', label: 'Training Doctrine (The Crucible)', action: () => { activeTab = 'training'; render(); } },
+    { group: 'Action', label: 'Open Nightly Shutdown Audit', action: () => openNightlyAuditModal() },
     { group: 'Go', label: 'Today (list & Kanban board)', action: () => { activeTab = 'today'; render(); } },
     { group: 'Go', label: 'Calendar', action: () => { activeTab = 'calendar'; render(); } },
     { group: 'Go', label: 'Habits', action: () => { activeTab = 'habits'; render(); } },
@@ -1521,6 +1744,7 @@ function bindTodoListEvents() {
 function render() {
   const views = {
     overview: renderOverview,
+    training: renderTraining,
     today: renderToday,
     calendar: renderCalendar,
     habits: renderHabits,
@@ -1552,6 +1776,59 @@ function bindEvents() {
   });
 
   bindTodoListEvents();
+
+  if (activeTab === 'training') {
+    document.getElementById('btn-begin-drill')?.addEventListener('click', () => {
+      const nn = getNonNegotiable();
+      startFocus(nn && !nn.completed ? nn.id : null);
+    });
+    document.getElementById('btn-open-audit-tr')?.addEventListener('click', openNightlyAuditModal);
+    document.querySelectorAll('[data-toggle-rule]').forEach((b) => {
+      b.onclick = async () => {
+        const todayKey = isoDate(new Date());
+        const r = (state.meta?.codeRules || []).find((x) => x.id === b.dataset.toggleRule);
+        if (!r) return;
+        r.logs = r.logs || {};
+        if (Number(r.logs[todayKey] || 0) >= 1) delete r.logs[todayKey];
+        else r.logs[todayKey] = 1;
+        render();
+        await sync.send('PATCH', '/api/meta', { codeRules: state.meta.codeRules }, state);
+      };
+    });
+    document.querySelectorAll('[data-del-rule]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.codeRules = (state.meta?.codeRules || []).filter((x) => x.id !== b.dataset.delRule);
+        render();
+        await sync.send('PATCH', '/api/meta', { codeRules: state.meta.codeRules }, state);
+      };
+    });
+    document.getElementById('form-add-rule')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = e.target.querySelector('[name="text"]').value.trim();
+      if (!text) return;
+      state.meta.codeRules = [...(state.meta?.codeRules || []), { id: uid('rule'), text, logs: {} }];
+      render();
+      await sync.send('PATCH', '/api/meta', { codeRules: state.meta.codeRules }, state);
+      toast('Standard added to your Code');
+    });
+    document.querySelectorAll('[data-del-cont]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.contingencies = (state.meta?.contingencies || []).filter((x) => x.id !== b.dataset.delCont);
+        render();
+        await sync.send('PATCH', '/api/meta', { contingencies: state.meta.contingencies }, state);
+      };
+    });
+    document.getElementById('form-add-cont')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const trigger = e.target.querySelector('[name="trigger"]').value.trim();
+      const response = e.target.querySelector('[name="response"]').value.trim();
+      if (!trigger || !response) return;
+      state.meta.contingencies = [...(state.meta?.contingencies || []), { id: uid('if'), trigger, response }];
+      render();
+      await sync.send('PATCH', '/api/meta', { contingencies: state.meta.contingencies }, state);
+      toast('Contingency locked');
+    });
+  }
 
   if (activeTab === 'overview') {
     document.querySelectorAll('[data-holo-mode]').forEach((b) => { b.onclick = () => { holo.mode = b.dataset.holoMode; render(); }; });
@@ -1875,6 +2152,9 @@ function bindEvents() {
     if (g.kind === 'books' && !Array.isArray(g.books)) g.books = buildSeedData().goals[1].books;
   });
   state.todos.forEach((t) => { if (!t.dueDate) t.dueDate = isoDate(new Date()); if (!t.recurrence) t.recurrence = 'none'; });
+  state.meta = state.meta || {};
+  if (!Array.isArray(state.meta.codeRules) || state.meta.codeRules.length === 0) state.meta.codeRules = DEFAULT_CODE_RULES.map((r) => ({ ...r, logs: {} }));
+  if (!Array.isArray(state.meta.contingencies) || state.meta.contingencies.length === 0) state.meta.contingencies = DEFAULT_CONTINGENCIES.map((c) => ({ ...c }));
   if (state.reviews?.length) selectedReviewId = state.reviews[0].id;
   render();
   renderFocus();
