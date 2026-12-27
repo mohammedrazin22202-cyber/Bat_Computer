@@ -3,7 +3,7 @@
 // metallic obsidian-and-gold 3D Bat emblem, 3D Gotham wireframe map with Wayne Tower
 // & Arkham beacon, and collision-avoided 3D Stats towers.
 
-import { BAT_CONTOUR, getWeekDays } from './utils.js';
+import { BAT_HALF, BAT_CONTOUR, getWeekDays } from './utils.js';
 
 function rot(p, yaw, pitch) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
@@ -234,41 +234,99 @@ export class Holo3D {
         ctx.lineTo(cx + 128, cy - 46); ctx.lineTo(cx - 128, cy - 46);
         ctx.closePath(); ctx.fill();
 
-        // Forged 3D Metallic Bat-Emblem (obsidian face + hot amber/crimson rim)
-        const sc = 1.42;
-        const depth = 9;
-        const bob = Math.sin(this.time * 1.4) * 3 - 8;
-        const f3 = BAT_CONTOUR.map(([x, y]) => rot([x * sc, y * sc + bob, depth], this.yaw, this.pitch));
-        const b3 = BAT_CONTOUR.map(([x, y]) => rot([x * sc, y * sc + bob, -depth], this.yaw, this.pitch));
+        // Forged 3D V-Beveled Obsidian-Titanium Bat Crest (Arkham Sovereign)
+        const sc = 1.09;
+        const depth = 6.5;
+        const bob = Math.sin(this.time * 1.4) * 3 - 6;
+
+        // Subtle wing sweep & sculpted spine crown so light physically rolls across each wing
+        const zCrown = (x) => Math.max(0, 1 - Math.abs(x) / 118) * 6.5;
+        const f3 = BAT_CONTOUR.map(([x, y]) => rot([x * sc, y * sc + bob, depth + zCrown(x) * 0.55 - Math.abs(x) * 0.04], this.yaw, this.pitch));
+        const b3 = BAT_CONTOUR.map(([x, y]) => rot([x * sc, y * sc + bob, -(depth + zCrown(x) * 0.3) - Math.abs(x) * 0.04], this.yaw, this.pitch));
         const fP = f3.map((p) => proj(p, cx, cy, fov, dist));
         const bP = b3.map((p) => proj(p, cx, cy, fov, dist));
+
+        // Left/right sculpted armor halves meeting at central steel spine ridge
+        const halfR = BAT_HALF;
+        const halfL = BAT_HALF.map(([x, y]) => [-x, y]);
+        const makeHalfProj = (pts, signZ) => pts.map(([x, y]) => {
+          const zVal = signZ * (depth + zCrown(x) * (signZ > 0 ? 0.55 : 0.3)) - Math.abs(x) * 0.04;
+          return rot([x * sc, y * sc + bob, zVal], this.yaw, this.pitch);
+        });
+        const fR3 = makeHalfProj(halfR, 1);
+        const fL3 = makeHalfProj(halfL, 1);
+        const bR3 = makeHalfProj(halfR, -1);
+        const bL3 = makeHalfProj(halfL, -1);
+
+        // Compute directional metallic lighting for a sculpted wing half
+        const wingShade = (pts3, sideSign) => {
+          const p0 = pts3[0], p1 = pts3[23] || pts3[10], p2 = pts3[pts3.length - 1];
+          const n = faceNormal(p0, p1, p2);
+          const nz = n[2] * sideSign;
+          const dotKey = Math.max(0, n[0] * -0.55 + n[1] * -0.42 + nz * 0.72);
+          const dotRim = Math.max(0, n[0] * 0.72 + n[1] * -0.25 + nz * 0.35);
+          const base = isLight ? 30 : 12;
+          const r = Math.round(base + dotKey * 46 + dotRim * 28);
+          const g = Math.round(base + 2 + dotKey * 50 + dotRim * 24);
+          const b = Math.round(base + 7 + dotKey * 58 + dotRim * 16);
+          return `rgb(${r},${g},${b})`;
+        };
 
         const faces = [];
         for (let i = 0; i < BAT_CONTOUR.length; i++) {
           const j = (i + 1) % BAT_CONTOUR.length;
           const n = faceNormal(f3[i], f3[j], b3[j]);
-          const lit = Math.max(0.18, Math.abs(n[0] * -0.4 + n[1] * -0.5 + n[2] * -0.75));
+          const lit = Math.max(0.15, Math.abs(n[0] * -0.45 + n[1] * -0.55 + n[2] * -0.7));
           faces.push({
             depth: (f3[i][2] + f3[j][2] + b3[i][2] + b3[j][2]) / 4,
             pts: [fP[i], fP[j], bP[j], bP[i]],
-            fill: `rgba(${Math.round(130 + lit * 112)}, ${Math.round(92 + lit * 92)}, ${Math.round(14 + lit * 26)}, 0.96)`,
-            stroke: `rgba(${amber}, 0.72)`,
-            lw: 0.75
+            fill: `rgba(${Math.round(96 + lit * 135)}, ${Math.round(74 + lit * 102)}, ${Math.round(28 + lit * 30)}, 0.96)`,
+            stroke: `rgba(${amber}, 0.28)`,
+            lw: 0.45
           });
         }
-        faces.push({ depth: b3.reduce((s, p) => s + p[2], 0) / b3.length, pts: bP, fill: '#08080a', stroke: `rgba(${red}, 0.75)`, lw: 1.4 });
-        faces.push({ depth: f3.reduce((s, p) => s + p[2], 0) / f3.length, pts: fP, fill: isLight ? '#18181b' : '#0a0b0e', stroke: `rgba(${amber}, 1)`, lw: 2.0, glow: true });
+
+        // Split faces so front/back armor catches real 3D tilt lighting
+        faces.push({ depth: bR3.reduce((s, p) => s + p[2], 0) / bR3.length, pts: bR3.map((p) => proj(p, cx, cy, fov, dist)), fill: wingShade(bR3, -1), stroke: `rgba(${red}, 0.32)`, lw: 0.65 });
+        faces.push({ depth: bL3.reduce((s, p) => s + p[2], 0) / bL3.length, pts: bL3.map((p) => proj(p, cx, cy, fov, dist)), fill: wingShade(bL3, 1), stroke: `rgba(${red}, 0.32)`, lw: 0.65 });
+        faces.push({ depth: fR3.reduce((s, p) => s + p[2], 0) / fR3.length, pts: fR3.map((p) => proj(p, cx, cy, fov, dist)), fill: wingShade(fR3, 1), stroke: 'none', lw: 0 });
+        faces.push({ depth: fL3.reduce((s, p) => s + p[2], 0) / fL3.length, pts: fL3.map((p) => proj(p, cx, cy, fov, dist)), fill: wingShade(fL3, -1), stroke: 'none', lw: 0 });
         faces.sort((a, b) => b.depth - a.depth);
         faces.forEach((f) => {
           if (f.pts.some((p) => !p)) return;
-          ctx.save();
-          if (f.glow) { ctx.shadowColor = `rgba(${amber}, 0.55)`; ctx.shadowBlur = 18; }
           ctx.beginPath();
           f.pts.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
           ctx.closePath(); ctx.fillStyle = f.fill; ctx.fill();
-          ctx.strokeStyle = f.stroke; ctx.lineWidth = f.lw; ctx.stroke();
-          ctx.restore();
+          if (f.stroke !== 'none' && f.lw > 0) { ctx.strokeStyle = f.stroke; ctx.lineWidth = f.lw; ctx.stroke(); }
         });
+
+        // Subtle machined outer silhouette rim + central spine catchlight (razor thin, never puffy)
+        const frontFacing = f3.reduce((s, p) => s + p[2], 0) <= b3.reduce((s, p) => s + p[2], 0);
+        const rimPts = frontFacing ? fP : bP;
+        if (!rimPts.some((p) => !p)) {
+          ctx.save();
+          ctx.shadowColor = `rgba(${amber}, 0.34)`;
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          rimPts.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+          ctx.closePath();
+          ctx.strokeStyle = `rgba(${amber}, 0.88)`;
+          ctx.lineWidth = 1.15;
+          ctx.stroke();
+          ctx.restore();
+
+          // Sharp armored center keel ridge from brow to tail spike
+          const spTop = proj(rot([0, -14.5 * sc + bob, (frontFacing ? 1 : -1) * (depth + 3.6)], this.yaw, this.pitch), cx, cy, fov, dist);
+          const spBot = proj(rot([0, 40.5 * sc + bob, (frontFacing ? 1 : -1) * (depth + 3.6)], this.yaw, this.pitch), cx, cy, fov, dist);
+          if (spTop && spBot) {
+            const sg = ctx.createLinearGradient(spTop.x, spTop.y, spBot.x, spBot.y);
+            sg.addColorStop(0, `rgba(255,255,255,0.42)`);
+            sg.addColorStop(0.55, `rgba(${amber},0.32)`);
+            sg.addColorStop(1, `rgba(${amber},0.08)`);
+            ctx.beginPath(); ctx.moveTo(spTop.x, spTop.y); ctx.lineTo(spBot.x, spBot.y);
+            ctx.strokeStyle = sg; ctx.lineWidth = 0.9; ctx.stroke();
+          }
+        }
       } else if (this.mode === 'city') {
         const meshes = CITY.map((b) => ({
           b,
@@ -304,7 +362,7 @@ export class Holo3D {
                 ctx.closePath(); ctx.fill();
                 ctx.save(); ctx.translate(sky.x, sky.y); ctx.fillStyle = `rgba(${amber}, 0.9)`;
                 ctx.beginPath();
-                BAT_CONTOUR.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x * 0.24, y * 0.24) : ctx.lineTo(x * 0.24, y * 0.24));
+                BAT_CONTOUR.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x * 0.2, y * 0.2) : ctx.lineTo(x * 0.2, y * 0.2));
                 ctx.closePath(); ctx.fill(); ctx.restore();
               }
             }
