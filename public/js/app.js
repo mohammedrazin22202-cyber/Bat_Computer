@@ -1,11 +1,29 @@
 import {
   isoDate, parseIso, addDays, getMonday, getWeekKey, getWeekDays,
   formatShortDate, formatLongDate, daysUntil, uid, esc, formatTimer,
-  svgRing, svgAreaChart, ICONS, dailyPrinciple, timeToCutoff
+  svgRing, svgAreaChart, ICONS, timeToCutoff
 } from './utils.js';
 import { SyncClient } from './api.js';
 import { Holo3D } from './holo3d.js';
 import { buildSeedData } from './seed.js';
+import { getHourlyQuote } from './quotes.js';
+
+let quoteOffset = 0;
+let lastQuoteHour = Math.floor(Date.now() / 3_600_000);
+setInterval(() => {
+  const curHour = Math.floor(Date.now() / 3_600_000);
+  if (curHour !== lastQuoteHour) {
+    lastQuoteHour = curHour;
+    quoteOffset = 0;
+  }
+  const q = getHourlyQuote(quoteOffset);
+  const qt = document.getElementById('hourly-quote-text');
+  const qs = document.getElementById('hourly-quote-src');
+  const qm = document.getElementById('hourly-quote-meta');
+  if (qt) qt.textContent = `“${q.text}”`;
+  if (qs) qs.textContent = `— ${q.source}`;
+  if (qm) qm.textContent = `#${q.index}/${q.total} · next in ${q.minsLeft}m`;
+}, 60_000);
 
 const THEME_KEY = 'batcomputer_2027_theme';
 
@@ -352,7 +370,7 @@ function renderOverview() {
   const latestRev = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
   const vuln = computeVulnerabilities();
   const nn = getNonNegotiable();
-  const principle = dailyPrinciple();
+  const q = getHourlyQuote(quoteOffset);
 
   const today = new Date();
   const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -375,7 +393,7 @@ function renderOverview() {
               <span class="display text-5xl sm:text-6xl font-bold leading-none text-[var(--text)]">${st.overall}<span class="text-2xl text-[var(--amber)]">%</span></span>
               <div class="mono text-[11px] uppercase tracking-wider text-[var(--text-sec)] leading-snug">
                 <div>Operational</div>
-                <div class="text-[var(--text-dim)]">“${esc(principle)}”</div>
+                <div class="text-[var(--text-dim)]">Readiness // 2027</div>
               </div>
             </div>
           </div>
@@ -416,6 +434,22 @@ function renderOverview() {
           <div class="absolute top-2.5 left-3.5 mono text-[10px] uppercase tracking-widest text-[var(--text-dim)] pointer-events-none">
             ${holo.mode === 'emblem' ? 'SIGIL // MK-07' : holo.mode === 'city' ? 'SECTOR // GOTHAM CITY' : 'DATA // LIVE ATLAS'}
           </div>
+        </div>
+      </section>
+
+      <!-- Hourly Rotating Quote Strip (500 Unique Quotes) -->
+      <section class="panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div class="min-w-0 flex-1 space-y-0.5 border-l-2 border-[var(--amber)] pl-3.5">
+          <p id="hourly-quote-text" class="text-sm text-[var(--text)] leading-snug">“${esc(q.text)}”</p>
+          <p class="mono text-[11px] text-[var(--text-dim)]">
+            <span id="hourly-quote-src">— ${esc(q.source)}</span>
+            <span class="mx-1.5 opacity-40">·</span>
+            <span id="hourly-quote-meta">#${q.index}/${q.total} · next in ${q.minsLeft}m</span>
+          </p>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="q-prev" class="btn-icon p-1.5" title="Previous quote">${ICONS.prev}</button>
+          <button id="q-next" class="btn-icon p-1.5" title="Next quote">${ICONS.next}</button>
         </div>
       </section>
 
@@ -1837,6 +1871,8 @@ function bindEvents() {
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
     document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
+    document.getElementById('q-prev')?.addEventListener('click', () => { quoteOffset -= 1; render(); });
+    document.getElementById('q-next')?.addEventListener('click', () => { quoteOffset += 1; render(); });
     document.querySelectorAll('[data-lock-nn]').forEach((b) => { b.onclick = () => setNonNegotiable(b.dataset.lockNn); });
     document.querySelectorAll('[data-vuln-action]').forEach((b) => {
       b.onclick = () => {
