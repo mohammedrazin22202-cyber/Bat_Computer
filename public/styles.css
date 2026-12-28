@@ -1,43 +1,47 @@
-/* Batcomputer 2027 — AAA Smoked-Glass Cinema Design System
-   Full-bleed Batcave photography, optical frosted glass, open typographic rhythm, zero nested boxes. */
+/* Batcomputer 2027 — Cohesive Smoked-Glass Design System
+   WCAG AA contrast, real Wayne Tower Day light mode, unified machined 6px buttons,
+   restrained Bat-gold + platinum + crimson palette, zero nested wireframe clutter. */
 
 :root {
   color-scheme: dark;
-  --void: #050608;
-  --bg: #07090d;
-  --glass: rgba(10, 12, 16, 0.56);
-  --glass-strong: rgba(10, 12, 16, 0.78);
-  --glass-hover: rgba(255, 255, 255, 0.045);
-  --line: rgba(255, 255, 255, 0.085);
-  --line-soft: rgba(255, 255, 255, 0.055);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  --void: #06070a;
+  --bg: #080a0e;
+  --glass: rgba(8, 10, 14, 0.66);
+  --glass-strong: rgba(7, 9, 13, 0.84);
+  --card-soft: rgba(255, 255, 255, 0.032);
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --line: rgba(255, 255, 255, 0.10);
+  --line-soft: rgba(255, 255, 255, 0.065);
+  --line-strong: rgba(255, 255, 255, 0.19);
   --text: #f5f7fa;
-  --text-sec: #a6afbd;
-  --text-dim: #6f7787;
+  --text-sec: #c2cad6;
+  --text-dim: #929cae; /* WCAG AA >= 4.5:1 on obsidian */
   --amber: #f4c430;
   --amber-hot: #ffd659;
   --amber-soft: rgba(244, 196, 48, 0.12);
-  --amber-line: rgba(244, 196, 48, 0.36);
+  --amber-line: rgba(244, 196, 48, 0.40);
+  --platinum: #9ec5fe;
+  --platinum-soft: rgba(158, 197, 254, 0.12);
   --crimson: #ef4444;
   --crimson-soft: rgba(239, 68, 68, 0.13);
-  --crimson-line: rgba(239, 68, 68, 0.38);
+  --crimson-line: rgba(239, 68, 68, 0.42);
   --ok: #34d399;
   --ok-soft: rgba(52, 211, 153, 0.12);
   --ink-on-amber: #0a0b0e;
-  --display-font: "Barlow Condensed", "DIN Condensed", "Arial Narrow", sans-serif;
-  --sans-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --mono-font: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --display-font: "Oxanium", "Space Grotesk", sans-serif;
+  --sans-font: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono-font: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Compatibility aliases for utility classes */
+  /* Compatibility aliases */
   --panel: var(--glass);
-  --panel-solid: #0b0d12;
-  --panel-inset: rgba(255, 255, 255, 0.025);
-  --panel-hover: var(--glass-hover);
+  --panel-solid: #0d1016;
+  --panel-inset: var(--card-soft);
+  --panel-hover: var(--row-hover);
   --hairline: var(--line);
   --hairline-strong: var(--line-strong);
   --surface: var(--glass);
-  --surface-hover: var(--glass-hover);
-  --surface-inset: rgba(255, 255, 255, 0.03);
+  --surface-hover: var(--row-hover);
+  --surface-inset: var(--card-soft);
   --border: var(--line);
   --border-strong: var(--line-strong);
   --text-secondary: var(--text-sec);
@@ -49,36 +53,38 @@
   --accent-ink: var(--ink-on-amber);
   --urgent: var(--crimson);
   --urgent-soft: var(--crimson-soft);
-  --info: #7ab0f5;
+  --info: var(--platinum);
   --shadow-md: 0 24px 64px -20px rgba(0, 0, 0, 0.85);
 }
 
 html[data-theme="light"] {
   color-scheme: light;
-  --void: #e8e5de;
-  --bg: #f1efe9;
-  --glass: rgba(255, 255, 255, 0.78);
-  --glass-strong: rgba(255, 255, 255, 0.94);
-  --glass-hover: rgba(15, 18, 24, 0.04);
-  --line: rgba(15, 18, 24, 0.09);
-  --line-soft: rgba(15, 18, 24, 0.06);
-  --line-strong: rgba(15, 18, 24, 0.18);
-  --text: #111318;
-  --text-sec: #4b505d;
-  --text-dim: #7b808c;
-  --amber: #a37006;
-  --amber-hot: #855a04;
-  --amber-soft: rgba(163, 112, 6, 0.10);
-  --amber-line: rgba(163, 112, 6, 0.30);
+  --void: #eceae4;
+  --bg: #f4f2ec;
+  --glass: rgba(255, 255, 255, 0.88);
+  --glass-strong: rgba(255, 255, 255, 0.96);
+  --card-soft: rgba(17, 20, 28, 0.035);
+  --row-hover: rgba(17, 20, 28, 0.06);
+  --line: rgba(17, 20, 28, 0.11);
+  --line-soft: rgba(17, 20, 28, 0.075);
+  --line-strong: rgba(17, 20, 28, 0.22);
+  --text: #12151c;
+  --text-sec: #3e4552;
+  --text-dim: #5d6574; /* Crisp WCAG AA on warm stone */
+  --amber: #b37904;
+  --amber-hot: #8f6002;
+  --amber-soft: rgba(179, 121, 4, 0.11);
+  --amber-line: rgba(179, 121, 4, 0.34);
+  --platinum: #2563eb;
+  --platinum-soft: rgba(37, 99, 235, 0.10);
   --crimson: #c53030;
-  --crimson-soft: rgba(197, 48, 48, 0.09);
-  --crimson-line: rgba(197, 48, 48, 0.30);
-  --ok: #1b8a5a;
-  --ok-soft: rgba(27, 138, 90, 0.09);
+  --crimson-soft: rgba(197, 48, 48, 0.10);
+  --crimson-line: rgba(197, 48, 48, 0.32);
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.10);
   --ink-on-amber: #ffffff;
   --panel-solid: #ffffff;
-  --panel-inset: rgba(15, 18, 24, 0.025);
-  --surface-inset: rgba(15, 18, 24, 0.03);
+  --shadow-md: 0 18px 44px -18px rgba(17, 20, 28, 0.22);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -95,7 +101,7 @@ body {
   overflow-x: hidden;
 }
 
-/* Full-bleed photographic Batcave observatory backdrop */
+/* Full-bleed atmospheric Batcave + Gothic Gotham spires backdrop (let the cinema art breathe!) */
 #scene-bg {
   position: fixed;
   inset: 0;
@@ -105,30 +111,174 @@ body {
   background-size: cover;
   background-position: center 42%;
   transform: scale(1.03);
-  filter: contrast(1.06) brightness(0.72) saturate(0.88);
+  filter: contrast(1.10) brightness(0.86) saturate(0.96);
 }
 html[data-theme="light"] #scene-bg {
-  filter: brightness(1.15) saturate(0.25) opacity(0.16);
+  filter: brightness(1.18) saturate(0.15) opacity(0.10);
 }
+
+/* Soft sweeping Bat-Signal searchlight shaft angled across the gothic sky */
+#scene-signal {
+  position: fixed;
+  inset: -15%;
+  z-index: 1;
+  pointer-events: none;
+  background: conic-gradient(from 198deg at 78% 12%, transparent 0deg, rgba(244, 196, 48, 0.14) 11deg, rgba(244, 196, 48, 0.04) 22deg, transparent 34deg);
+  filter: blur(22px);
+  animation: signalSweep 18s ease-in-out infinite alternate;
+  mix-blend-mode: screen;
+}
+@keyframes signalSweep {
+  from { transform: rotate(-6deg) translateX(-1%); opacity: 0.72; }
+  to { transform: rotate(7deg) translateX(2%); opacity: 1; }
+}
+html[data-theme="light"] #scene-signal { display: none; }
+
+/* Projected Bat-Signal burning in Gotham's storm clouds right outside the right-hand windows */
+#bat-signal-sky {
+  position: fixed;
+  top: 7%;
+  right: 8%;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.52;
+  filter: blur(1.4px);
+  animation: skyDrift 18s ease-in-out infinite alternate;
+}
+.sky-disc {
+  width: 170px;
+  height: 170px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle, rgba(255, 224, 112, 0.92) 0%, rgba(244, 196, 48, 0.55) 48%, rgba(244, 196, 48, 0.08) 76%, transparent 100%);
+  box-shadow: 0 0 90px 24px rgba(244, 196, 48, 0.28);
+  transform: perspective(500px) rotateY(-18deg) rotateX(10deg);
+}
+.sky-disc svg { width: 100%; height: auto; opacity: 0.88; }
+@keyframes skyDrift {
+  from { transform: translate(-18px, 6px) scale(0.96); opacity: 0.44; }
+  to { transform: translate(12px, -8px) scale(1.04); opacity: 0.62; }
+}
+html[data-theme="light"] #bat-signal-sky { display: none; }
+
+/* NIGHT WATCH — Red-Light Batcave Stealth Protocol */
+html[data-watch="night"] {
+  --amber: #ef4444;
+  --amber-hot: #ff6b6b;
+  --amber-soft: rgba(239, 68, 68, 0.14);
+  --amber-line: rgba(239, 68, 68, 0.48);
+  --platinum: #f87171;
+  --platinum-soft: rgba(248, 113, 113, 0.12);
+}
+html[data-watch="night"] #scene-signal {
+  background: conic-gradient(from 198deg at 78% 12%, transparent 0deg, rgba(239, 68, 68, 0.20) 11deg, rgba(239, 68, 68, 0.05) 22deg, transparent 34deg);
+}
+html[data-watch="night"] .sky-disc {
+  background: radial-gradient(circle, rgba(255, 110, 110, 0.90) 0%, rgba(220, 38, 38, 0.56) 50%, transparent 100%);
+  box-shadow: 0 0 95px 28px rgba(239, 68, 68, 0.34);
+}
+html[data-watch="night"] #scene-bg {
+  filter: contrast(1.16) brightness(0.64) saturate(0.35) sepia(0.35) hue-rotate(-36deg);
+}
+html[data-watch="night"] .btn-primary {
+  background: linear-gradient(180deg, #f87171 0%, #dc2626 55%, #991b1b 100%);
+  border-color: rgba(255, 130, 130, 0.55);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.32), 0 8px 22px -8px rgba(239, 68, 68, 0.72);
+}
+
+/* Cinematic 2.2s Batcomputer Boot Sequence Overlay */
+#boot-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: radial-gradient(circle at 50% 44%, #101319 0%, #050608 70%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  cursor: pointer;
+  animation: bootOut 0.55s ease forwards 2.05s;
+}
+#boot-overlay.skip { animation: bootOut 0.2s ease forwards; }
+@keyframes bootOut {
+  from { opacity: 1; visibility: visible; }
+  to { opacity: 0; visibility: hidden; pointer-events: none; }
+}
+.boot-bat {
+  width: 190px;
+  color: var(--amber);
+  filter: drop-shadow(0 0 28px rgba(244, 196, 48, 0.55));
+  animation: bootBat 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.boot-bat svg { width: 100%; height: auto; }
+@keyframes bootBat {
+  0% { opacity: 0; transform: scale(0.84); }
+  55% { opacity: 1; transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.boot-lines {
+  font-family: var(--mono-font);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.9;
+}
+.boot-lines span {
+  display: block;
+  opacity: 0;
+  animation: bootLine 0.4s ease forwards;
+}
+.boot-lines span:nth-child(1) { animation-delay: 0.25s; }
+.boot-lines span:nth-child(2) { animation-delay: 0.58s; color: var(--amber); }
+.boot-lines span:nth-child(3) { animation-delay: 0.95s; color: var(--text); font-weight: 600; }
+@keyframes bootLine {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Ultra-subtle Gotham rain streaks drifting softly past the Batcave windows */
+#scene-rain {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.16;
+  background-image:
+    repeating-linear-gradient(104deg, transparent 0px, transparent 58px, rgba(200, 220, 255, 0.35) 58px, rgba(200, 220, 255, 0.35) 59px),
+    repeating-linear-gradient(104deg, transparent 0px, transparent 94px, rgba(244, 196, 48, 0.18) 94px, rgba(244, 196, 48, 0.18) 95px);
+  background-size: 240px 240px, 380px 380px;
+  animation: gothamRain 1.4s linear infinite;
+}
+@keyframes gothamRain {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: -62px 240px, -96px 380px; }
+}
+html[data-theme="light"] #scene-rain { display: none; }
 
 #scene-scrim {
   position: fixed;
   inset: 0;
-  z-index: 1;
+  z-index: 3;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 90% 70% at 72% 18%, rgba(244, 196, 48, 0.06), transparent 55%),
-    radial-gradient(ellipse 80% 70% at 15% 10%, rgba(239, 68, 68, 0.08), transparent 52%),
-    linear-gradient(180deg, rgba(6, 7, 10, 0.44) 0%, rgba(5, 6, 9, 0.66) 50%, rgba(4, 5, 7, 0.88) 100%);
+    radial-gradient(ellipse 68% 58% at 84% 18%, rgba(244, 196, 48, 0.08), transparent 58%),
+    radial-gradient(ellipse 55% 48% at 18% 8%, rgba(239, 68, 68, 0.08), transparent 55%),
+    linear-gradient(180deg, rgba(5, 7, 10, 0.24) 0%, rgba(5, 7, 10, 0.46) 52%, rgba(4, 5, 8, 0.72) 100%);
 }
 html[data-theme="light"] #scene-scrim {
-  background: linear-gradient(180deg, rgba(245, 244, 240, 0.86) 0%, rgba(242, 240, 234, 0.94) 100%);
+  background: linear-gradient(180deg, rgba(244, 242, 236, 0.90) 0%, rgba(240, 238, 232, 0.97) 100%);
 }
 
 .display {
   font-family: var(--display-font);
   letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .mono {
@@ -136,244 +286,364 @@ html[data-theme="light"] #scene-scrim {
   font-variant-numeric: tabular-nums;
 }
 
-/* Primary optical frosted glass surfaces */
-.panel {
-  background: var(--glass);
-  backdrop-filter: blur(22px) saturate(1.12);
-  -webkit-backdrop-filter: blur(22px) saturate(1.12);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 20px 50px -28px rgba(0, 0, 0, 0.9);
-  position: relative;
+.fade-in { animation: fadeUp 0.22s ease-out; }
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-/* Kill nested-box wireframe disease: inner rows are open, borderless, separated by whisper hairlines */
+/* Primary frosted glass surface with ultra-subtle Batsuit Kevlar carbon-weave micro-texture */
+.panel {
+  background-color: var(--glass);
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.014) 0px, rgba(255, 255, 255, 0.014) 1px, transparent 1px, transparent 5px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.012) 0px, rgba(255, 255, 255, 0.012) 1px, transparent 1px, transparent 5px);
+  backdrop-filter: blur(22px) saturate(1.1);
+  -webkit-backdrop-filter: blur(22px) saturate(1.1);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 48px -28px rgba(0, 0, 0, 0.88);
+  position: relative;
+}
+html[data-theme="light"] .panel {
+  background-image: none;
+  box-shadow: inset 0 1px 0 #fff, 0 10px 28px -18px rgba(17, 20, 28, 0.16);
+}
+
 .panel-inset {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line-soft);
-  border-radius: 8px;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  border-radius: 6px;
+  transition: background-color 0.15s ease;
 }
 .panel-inset:last-child { border-bottom-color: transparent; }
-.panel-inset:hover { background: var(--glass-hover); }
+.panel-inset:hover { background: var(--row-hover); }
 
 .panel-interactive {
   border: 1px solid var(--line-soft);
-  background: rgba(255, 255, 255, 0.025);
-  border-radius: 10px;
+  background: var(--card-soft);
+  border-radius: 8px;
 }
 .panel-interactive:hover {
   border-color: var(--amber-line);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--row-hover);
 }
 
-/* Subtle crimson indicator rail for Urgent / #1 Non-Negotiable only */
-.row-urgent {
-  border-left: 2.5px solid var(--crimson);
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.11) 0%, rgba(255, 255, 255, 0.02) 38%);
-  border-bottom-color: var(--line-soft);
+.row-focus {
+  border-left: 3px solid var(--crimson);
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.14) 0%, rgba(244, 196, 48, 0.04) 48%, transparent 80%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   border-radius: 0 8px 8px 0;
+  border-bottom-color: transparent;
 }
 
-.reg-frame::before, .reg-frame::after { display: none; }
+/* Signature Batcomputer Corner L-Brackets — reserved strictly for hero frames */
+.reticle-corners::before,
+.reticle-corners::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  z-index: 15;
+  border-color: rgba(244, 196, 48, 0.65);
+  border-style: solid;
+}
+.reticle-corners::before {
+  top: 0; left: 0;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 12px;
+}
+.reticle-corners::after {
+  bottom: 0; right: 0;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 12px;
+}
+html[data-theme="light"] .reticle-corners::before,
+html[data-theme="light"] .reticle-corners::after {
+  border-color: rgba(179, 121, 4, 0.45);
+}
 
 .cinema-rule {
   height: 1px;
   background: linear-gradient(90deg, var(--line-strong) 0%, transparent 90%);
 }
 
-/* Cinematic open hero — floats directly over the Batcave photography */
+/* Hero / Batcave stage */
 .batcave-hero {
   position: relative;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 14px;
+  border: 1px solid var(--line);
   background:
-    radial-gradient(ellipse 56% 90% at 72% 48%, rgba(244, 196, 48, 0.10), transparent 64%),
-    radial-gradient(ellipse 46% 70% at 76% 52%, rgba(239, 68, 68, 0.10), transparent 64%),
-    linear-gradient(110deg, rgba(7, 9, 13, 0.72) 0%, rgba(7, 9, 13, 0.34) 55%, rgba(7, 9, 13, 0.58) 100%);
-  backdrop-filter: blur(18px) saturate(1.1);
-  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+    radial-gradient(ellipse 60% 80% at 65% 45%, rgba(244, 196, 48, 0.09), transparent 65%),
+    var(--glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   overflow: hidden;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 32px 80px -30px rgba(0, 0, 0, 0.92);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 28px 64px -30px rgba(0, 0, 0, 0.9);
 }
 html[data-theme="light"] .batcave-hero {
-  background: linear-gradient(110deg, rgba(255,255,255,0.88), rgba(245,243,238,0.72));
-  border-color: var(--line-strong);
+  box-shadow: inset 0 1px 0 #fff, 0 12px 32px -20px rgba(17, 20, 28, 0.18);
 }
 .batcave-hero.fullscreen {
   position: fixed;
   inset: 16px;
   z-index: 45;
   height: calc(100vh - 32px) !important;
-  background: rgba(5, 6, 9, 0.95);
+  background: rgba(5, 6, 9, 0.96);
 }
 
-/* Full-bleed Training Crucible photographic hero banner */
-.training-hero {
+/* Surgical Anatomy Chamber — woven over the moody hooded Batman Crucible plate */
+.anatomy-chamber {
   position: relative;
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
   background-image:
-    linear-gradient(90deg, rgba(6, 7, 10, 0.94) 0%, rgba(6, 7, 10, 0.78) 46%, rgba(6, 7, 10, 0.25) 100%),
-    linear-gradient(0deg, rgba(6, 7, 10, 0.92) 0%, transparent 45%),
+    radial-gradient(ellipse 52% 62% at 36% 44%, rgba(244, 196, 48, 0.07), transparent 64%),
+    linear-gradient(90deg, rgba(6, 7, 11, 0.72) 0%, rgba(6, 7, 11, 0.56) 52%, rgba(6, 7, 11, 0.34) 100%),
     url('/assets/training-crucible.jpg');
   background-size: cover;
   background-position: right center;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 32px 80px -30px rgba(0, 0, 0, 0.95);
-}
-html[data-theme="light"] .training-hero {
-  background-image:
-    linear-gradient(90deg, rgba(248, 247, 244, 0.96) 0%, rgba(248, 247, 244, 0.85) 55%, rgba(248, 247, 244, 0.45) 100%),
-    url('/assets/training-crucible.jpg');
-}
-
-/* Glass KPI Strip — spacious floating typography, no boxy grid clutter */
-.kpi-ribbon {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  background: var(--glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 28px 64px -28px rgba(0, 0, 0, 0.94);
   overflow: hidden;
 }
-@media (min-width: 768px) {
-  .kpi-ribbon { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html[data-theme="light"] .anatomy-chamber {
+  background-image:
+    linear-gradient(90deg, rgba(250, 249, 246, 0.94) 0%, rgba(246, 244, 238, 0.86) 65%, rgba(240, 238, 232, 0.72) 100%),
+    url('/assets/training-crucible.jpg');
 }
-.kpi-cell {
-  padding: 18px 24px;
-  border-right: 1px solid var(--line-soft);
+.anat-zone { cursor: pointer; transition: filter 0.16s ease; }
+.anat-zone:hover { filter: brightness(1.28); }
+.anat-pulse { transform-origin: 209px 134px; animation: heartbeat 2.4s ease-in-out infinite; }
+@keyframes heartbeat {
+  0%, 100% { transform: scale(0.92); opacity: 0.72; }
+  14% { transform: scale(1.22); opacity: 1; }
+  28% { transform: scale(0.98); opacity: 0.85; }
+  42% { transform: scale(1.14); opacity: 0.95; }
+}
+
+.bio-zone-row {
+  position: relative;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid var(--line-soft);
+  border-radius: 0 8px 8px 0;
+  transition: all 0.15s ease;
+  cursor: pointer;
 }
-@media (min-width: 768px) {
-  .kpi-cell { border-bottom: 0; }
-  .kpi-cell:last-child { border-right: 0; }
-}
+.bio-zone-row:hover { background: var(--row-hover); }
+.bio-zone-row.active-amber { border-left-color: var(--amber); background: linear-gradient(90deg, var(--amber-soft), transparent 72%); }
+.bio-zone-row.active-platinum { border-left-color: var(--platinum); background: linear-gradient(90deg, var(--platinum-soft), transparent 72%); }
+.bio-zone-row.active-crimson { border-left-color: var(--crimson); background: linear-gradient(90deg, var(--crimson-soft), transparent 72%); }
 
 /* Inputs */
 .field {
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--card-soft);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 7px;
   color: var(--text);
   font-family: var(--sans-font);
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-html[data-theme="light"] .field { background: rgba(255, 255, 255, 0.85); }
+html[data-theme="light"] .field { background: #ffffff; }
 .field::placeholder { color: var(--text-dim); }
 .field:focus {
   outline: none;
-  background: rgba(255, 255, 255, 0.07);
   border-color: var(--amber-line);
   box-shadow: 0 0 0 3px var(--amber-soft);
 }
 
-/* Buttons */
+/* Unified Machined 6px Button Family (zero clip-path shadow bugs!) */
 .btn-primary {
-  background: var(--amber);
-  color: var(--ink-on-amber);
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(180deg, #ffda55 0%, #f4c430 55%, #d69e10 100%);
+  color: #0a0b0e;
   font-family: var(--display-font);
   font-weight: 700;
+  font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  transition: all 0.16s ease;
+  border: 1px solid rgba(255, 226, 112, 0.55);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 6px 18px -8px rgba(244, 196, 48, 0.65);
+  transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.18s ease;
   cursor: pointer;
+}
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 25%, rgba(255, 255, 255, 0.42) 50%, transparent 75%);
+  transform: translateX(-130%);
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
 }
 .btn-primary:hover {
-  background: var(--amber-hot);
+  filter: brightness(1.06);
   transform: translateY(-1px);
-  box-shadow: 0 8px 24px -8px rgba(244, 196, 48, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 10px 24px -8px rgba(244, 196, 48, 0.78);
 }
-.btn-primary:active { transform: translateY(0) scale(0.98); }
+.btn-primary:hover::after { transform: translateX(130%); }
+.btn-primary:active { transform: translateY(0) scale(0.97); }
+html[data-theme="light"] .btn-primary {
+  background: linear-gradient(180deg, #c78b0c 0%, #a87206 100%);
+  border-color: #8f6002;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 16px -8px rgba(168, 114, 6, 0.55);
+}
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--card-soft);
   color: var(--text-sec);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  transition: all 0.16s ease;
+  font-family: var(--display-font);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: all 0.14s ease;
   cursor: pointer;
 }
-html[data-theme="light"] .btn-secondary { background: rgba(255, 255, 255, 0.65); }
+html[data-theme="light"] .btn-secondary {
+  background: #ffffff;
+  box-shadow: inset 0 1px 0 #fff, 0 2px 6px -4px rgba(17, 20, 28, 0.16);
+}
 .btn-secondary:hover {
   color: var(--text);
-  border-color: var(--line-strong);
-  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--amber-line);
+  background: var(--row-hover);
+  transform: translateY(-1px);
+}
+.btn-secondary:active { transform: translateY(0) scale(0.97); }
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  font-family: var(--display-font);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--crimson-line);
+  border-radius: 6px;
+  transition: all 0.14s ease;
+  cursor: pointer;
+}
+.btn-danger:hover {
+  background: var(--crimson);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.mode-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--card-soft);
+  border: 1px solid var(--line);
+}
+html[data-theme="light"] .mode-bar { background: rgba(17, 20, 28, 0.055); }
+.btn-mode {
+  padding: 5px 12px;
+  border-radius: 5px;
+  font-family: var(--display-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  background: transparent;
+  transition: all 0.14s ease;
+  cursor: pointer;
+}
+.btn-mode:hover { color: var(--text); background: var(--row-hover); }
+.btn-mode.active {
+  color: var(--ink-on-amber);
+  background: var(--amber);
+  box-shadow: 0 3px 10px -4px rgba(244, 196, 48, 0.65);
+}
+
+.btn-util {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card-soft);
+  color: var(--text-sec);
+  font-family: var(--display-font);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  transition: all 0.14s ease;
+  cursor: pointer;
+}
+.btn-util:hover {
+  color: var(--text);
+  border-color: var(--amber-line);
+  background: var(--row-hover);
 }
 
 .btn-icon {
   background: transparent;
   color: var(--text-dim);
   border: 1px solid transparent;
-  border-radius: 8px;
-  transition: all 0.15s ease;
-  cursor: pointer;
-}
-.btn-icon:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
-.btn-icon-danger:hover { color: var(--crimson); background: var(--crimson-soft); }
-
-/* Floating minimal pill navigation */
-.nav-tab {
-  color: var(--text-sec);
-  font-family: var(--sans-font);
-  font-size: 13px;
-  font-weight: 500;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  transition: all 0.16s ease;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.nav-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
-.nav-tab.active {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.6);
-}
-html[data-theme="light"] .nav-tab.active {
-  background: #ffffff;
-  border-color: var(--line-strong);
-}
-
-/* Checkboxes */
-.check {
-  width: 18px; height: 18px; min-width: 18px;
   border-radius: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.03);
-  display: inline-flex; align-items: center; justify-content: center;
-  transition: all 0.15s ease; cursor: pointer;
+  transition: all 0.14s ease;
+  cursor: pointer;
 }
-html[data-theme="light"] .check { border-color: rgba(15, 18, 24, 0.28); background: #fff; }
-.check:hover { border-color: var(--amber); }
+.btn-icon:hover { color: var(--text); border-color: var(--line); background: var(--row-hover); }
+.btn-icon-danger:hover { color: var(--crimson); border-color: var(--crimson-line); background: var(--crimson-soft); }
+
+/* Generous 24x24 friendly click-target Checkboxes */
+.check {
+  width: 22px; height: 22px; min-width: 22px;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--card-soft);
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: all 0.14s ease; cursor: pointer;
+}
+html[data-theme="light"] .check { background: #ffffff; }
+.check:hover { border-color: var(--amber); transform: scale(1.06); }
 .check.on {
   background: var(--amber);
   border-color: var(--amber);
   color: var(--ink-on-amber);
-  box-shadow: 0 0 14px -2px rgba(244, 196, 48, 0.65);
 }
 
-/* Smooth hairline progress */
 .bar-track {
-  background: rgba(255, 255, 255, 0.09);
-  height: 4px;
+  background: var(--card-soft);
+  height: 5px;
   border-radius: 999px;
   overflow: hidden;
 }
-html[data-theme="light"] .bar-track { background: rgba(15, 18, 24, 0.10); }
-.bar-fill { height: 100%; border-radius: 999px; transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+html[data-theme="light"] .bar-track { background: rgba(17, 20, 28, 0.10); }
+.bar-fill { height: 100%; border-radius: 999px; transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* 3D canvas */
 .holo-box canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
@@ -381,106 +651,71 @@ html[data-theme="light"] .bar-track { background: rgba(15, 18, 24, 0.10); }
 
 /* Kanban Drag & Drop */
 .kanban-col {
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.028);
+  border-radius: 10px;
+  background: var(--card-soft);
   border: 1px solid var(--line-soft);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
-.kanban-col.drag-over {
-  border-color: var(--amber);
-  background: var(--amber-soft);
-}
+.kanban-col.drag-over { border-color: var(--amber); background: var(--amber-soft); }
 .draggable-card { cursor: grab; }
 .draggable-card.dragging { opacity: 0.4; }
 
-/* Heatmap & Calendar */
 .hm-cell { border-radius: 3px; transition: transform 0.12s ease; cursor: pointer; }
-.hm-cell:hover { transform: scale(1.25); }
+.hm-cell:hover { transform: scale(1.22); }
 
 .cal-day {
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.022);
+  border-radius: 8px;
+  background: var(--card-soft);
   transition: all 0.14s ease;
   cursor: pointer;
 }
-.cal-day:hover { border-color: var(--line-strong); background: var(--glass-hover); }
+.cal-day:hover { border-color: var(--line-strong); background: var(--row-hover); }
 .cal-day.today { border-color: var(--crimson-line); }
 .cal-day.selected { background: var(--amber-soft); border-color: var(--amber); }
-.cal-day.muted { opacity: 0.35; }
+.cal-day.muted { opacity: 0.42; }
 
-/* Batcave Architectural Left Command Rail + Mobile Bottom Dock */
+/* Clean 5-Tab Shell: Desktop Left Rail + Zero-Scroll Mobile Bottom Dock */
 .shell {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
 }
 @media (min-width: 1024px) {
-  .shell {
-    flex-direction: row;
-  }
+  .shell { flex-direction: row; }
 }
 
-.cmd-rail {
-  display: none;
-}
-
+.cmd-rail { display: none; }
 @media (min-width: 1024px) {
   .cmd-rail {
     position: sticky;
     top: 0;
     height: 100vh;
-    width: 244px;
-    min-width: 244px;
+    width: 228px;
+    min-width: 228px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 22px 14px 18px;
-    background: rgba(6, 7, 10, 0.72);
-    backdrop-filter: blur(26px) saturate(1.15);
-    -webkit-backdrop-filter: blur(26px) saturate(1.15);
+    padding: 20px 14px 16px;
+    background: var(--glass-strong);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
     border-right: 1px solid var(--line);
-    box-shadow: 16px 0 48px -32px rgba(0, 0, 0, 0.9);
-    transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 30;
   }
   .cmd-rail.collapsed {
     width: 72px;
     min-width: 72px;
-    padding: 22px 10px 18px;
+    padding: 20px 10px 16px;
   }
   .cmd-rail.collapsed .rail-label,
   .cmd-rail.collapsed .rail-meta,
-  .cmd-rail.collapsed .rail-group-title,
   .cmd-rail.collapsed .rail-badge,
-  .cmd-rail.collapsed .rail-num {
-    display: none;
-  }
-  .cmd-rail.collapsed .rail-item {
-    justify-content: center;
-    padding-left: 0;
-    padding-right: 0;
-  }
-  .cmd-rail.collapsed .rail-brand {
-    justify-content: center;
-  }
-  .cmd-rail.collapsed #btn-cmd {
-    justify-content: center;
-  }
-  html[data-theme="light"] .cmd-rail {
-    background: rgba(250, 249, 245, 0.85);
-    box-shadow: 12px 0 32px -28px rgba(15, 18, 24, 0.14);
-  }
-}
-
-.rail-group-title {
-  font-family: var(--mono-font);
-  font-size: 9.5px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  padding: 0 12px;
-  margin-bottom: 6px;
+  .cmd-rail.collapsed .rail-num { display: none; }
+  .cmd-rail.collapsed .rail-item { justify-content: center; padding-left: 0; padding-right: 0; }
+  .cmd-rail.collapsed .rail-brand { justify-content: center; }
+  .cmd-rail.collapsed #btn-cmd { justify-content: center; }
 }
 
 .rail-item {
@@ -489,82 +724,68 @@ html[data-theme="light"] .bar-track { background: rgba(15, 18, 24, 0.10); }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 8px;
   color: var(--text-sec);
   font-family: var(--display-font);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   border: 1px solid transparent;
   background: transparent;
-  transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: all 0.14s ease;
   cursor: pointer;
 }
 .rail-item:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.045);
-  transform: translateX(2px);
+  background: var(--row-hover);
 }
 .rail-item.active {
   color: var(--text);
-  background: linear-gradient(90deg, rgba(244, 196, 48, 0.14) 0%, rgba(239, 68, 68, 0.04) 65%, transparent 100%);
-  border-color: rgba(244, 196, 48, 0.20);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
 }
 .rail-item.active::before {
   content: "";
   position: absolute;
   left: -14px;
-  top: 6px;
-  bottom: 6px;
+  top: 7px;
+  bottom: 7px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: linear-gradient(180deg, var(--amber), var(--crimson));
-  box-shadow: 0 0 12px rgba(244, 196, 48, 0.7);
+  background: var(--amber);
 }
 .cmd-rail.collapsed .rail-item.active::before { left: -10px; }
 .rail-item.active .rail-icon { color: var(--amber); }
 .rail-num {
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--text-dim);
-  width: 16px;
-  opacity: 0.75;
+  width: 18px;
 }
-.rail-item.active .rail-num { color: var(--crimson); opacity: 1; }
+.rail-item.active .rail-num { color: var(--amber); }
 .rail-badge {
   margin-left: auto;
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.055);
+  background: var(--card-soft);
   color: var(--text-sec);
 }
-.rail-item.active .rail-badge {
-  background: var(--amber-soft);
-  color: var(--amber);
-}
+.rail-item.active .rail-badge { color: var(--amber); }
 
 .main-stage {
   flex: 1;
   min-width: 0;
-  padding: 18px 16px 96px;
+  padding: 16px 16px 90px;
 }
-@media (min-width: 640px) {
-  .main-stage { padding: 24px 28px 96px; }
-}
+@media (min-width: 640px) { .main-stage { padding: 22px 26px 90px; } }
 @media (min-width: 1024px) {
-  .main-stage {
-    padding: 26px 36px 64px;
-    max-width: 1320px;
-    margin: 0 auto;
-    width: 100%;
-  }
+  .main-stage { padding: 24px 34px 56px; max-width: 1320px; margin: 0 auto; width: 100%; }
 }
 
-/* Mobile Header + Floating Bottom Glass Dock */
+/* Mobile Compact Topbar + Zero-Scroll 5-Icon Bottom Dock */
 .mobile-topbar {
   position: sticky;
   top: 0;
@@ -573,46 +794,39 @@ html[data-theme="light"] .bar-track { background: rgba(15, 18, 24, 0.10); }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
-  background: rgba(6, 7, 10, 0.78);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  padding: 11px 16px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border-bottom: 1px solid var(--line);
-}
-html[data-theme="light"] .mobile-topbar {
-  background: rgba(250, 249, 245, 0.88);
 }
 .mobile-dock {
   position: fixed;
-  bottom: 12px;
+  bottom: 10px;
   left: 12px;
   right: 12px;
   z-index: 40;
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 6px;
-  border-radius: 14px;
-  background: rgba(8, 10, 14, 0.86);
+  border-radius: 12px;
+  background: var(--glass-strong);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--line-strong);
-  box-shadow: 0 20px 44px -14px rgba(0, 0, 0, 0.9);
-  overflow-x: auto;
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.85);
 }
-html[data-theme="light"] .mobile-dock { background: rgba(255, 255, 255, 0.92); }
 .dock-btn {
-  flex: 1;
-  min-width: 56px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 6px 4px;
-  border-radius: 9px;
+  padding: 7px 2px;
+  border-radius: 8px;
   font-family: var(--mono-font);
-  font-size: 9px;
-  text-transform: uppercase;
+  font-size: 9.5px;
   color: var(--text-dim);
   transition: all 0.14s ease;
   cursor: pointer;
@@ -629,13 +843,7 @@ html[data-theme="light"] .mobile-dock { background: rgba(255, 255, 255, 0.92); }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 .scroll-thin::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
 
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+@media print {
+  .cmd-rail, .mobile-topbar, .mobile-dock, #toast-root, #focus-root, #scene-bg, #scene-scrim { display: none !important; }
+  body { background: #fff !important; color: #000 !important; }
 }
-@keyframes pulseRed {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.32; }
-}
-.fade-in { animation: fadeIn 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
-.pulse-red { animation: pulseRed 2s ease-in-out infinite; }

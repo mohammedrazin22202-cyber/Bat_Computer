@@ -165,8 +165,9 @@ export class Holo3D {
       const width = rect.width, height = rect.height;
       const cx = width / 2, cy = height / 2 + 2;
       const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      const amber = isLight ? '158,107,5' : '242,184,36';
-      const red = isLight ? '185,28,28' : '224,49,49';
+      const isNight = document.documentElement.getAttribute('data-watch') === 'night';
+      const amber = isNight ? '239,68,68' : isLight ? '158,107,5' : '242,184,36';
+      const red = isNight ? '255,110,110' : isLight ? '185,28,28' : '224,49,49';
       const steel = isLight ? '90,95,105' : '155,165,180';
       const state = getState();
 
@@ -187,13 +188,15 @@ export class Holo3D {
       this.hits = [];
       ctx.clearRect(0, 0, width, height);
 
-      // Dramatic spotlight pool behind emblem
-      const spot = ctx.createRadialGradient(cx, cy - 12, 8, cx, cy, Math.max(width, height) * 0.52);
-      spot.addColorStop(0, isLight ? 'rgba(185,28,28,0.08)' : 'rgba(224,49,49,0.22)');
-      spot.addColorStop(0.42, isLight ? 'rgba(158,107,5,0.05)' : 'rgba(242,184,36,0.08)');
-      spot.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = spot;
-      ctx.fillRect(0, 0, width, height);
+      // Dramatic spotlight pool behind emblem (skipped in light mode so canvas blends seamlessly)
+      if (!isLight) {
+        const spot = ctx.createRadialGradient(cx, cy - 12, 8, cx, cy, Math.max(width, height) * 0.52);
+        spot.addColorStop(0, 'rgba(224,49,49,0.20)');
+        spot.addColorStop(0.42, 'rgba(242,184,36,0.08)');
+        spot.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       // Compass emitter rings on floor
       drawCompassRing(cx, cy, fov, dist, 138, `rgba(${amber}, 0.28)`, `rgba(${amber}, 0.45)`, 76);
@@ -280,7 +283,9 @@ export class Holo3D {
           faces.push({
             depth: (f3[i][2] + f3[j][2] + b3[i][2] + b3[j][2]) / 4,
             pts: [fP[i], fP[j], bP[j], bP[i]],
-            fill: `rgba(${Math.round(96 + lit * 135)}, ${Math.round(74 + lit * 102)}, ${Math.round(28 + lit * 30)}, 0.96)`,
+            fill: isNight
+              ? `rgba(${Math.round(115 + lit * 124)}, ${Math.round(24 + lit * 34)}, ${Math.round(24 + lit * 32)}, 0.96)`
+              : `rgba(${Math.round(96 + lit * 135)}, ${Math.round(74 + lit * 102)}, ${Math.round(28 + lit * 30)}, 0.96)`,
             stroke: `rgba(${amber}, 0.28)`,
             lw: 0.45
           });
