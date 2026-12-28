@@ -5,6 +5,8 @@ import {
 } from './utils.js';
 import { SyncClient } from './api.js';
 import { Holo3D } from './holo3d.js';
+import { renderAnatomySvg } from './anatomy.js';
+import { CaveAudio } from './rain.js';
 import { buildSeedData } from './seed.js';
 import { getHourlyQuote } from './quotes.js';
 
@@ -20,10 +22,51 @@ setInterval(() => {
   const qt = document.getElementById('hourly-quote-text');
   const qs = document.getElementById('hourly-quote-src');
   const qm = document.getElementById('hourly-quote-meta');
+  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
   if (qt) qt.textContent = `“${q.text}”`;
-  if (qs) qs.textContent = `— ${q.source}`;
-  if (qm) qm.textContent = `#${q.index}/${q.total} · next in ${q.minsLeft}m`;
+  if (qs) qs.textContent = `— ${cleanSrc}`;
+  if (qm) qm.textContent = `#${q.index}/${q.total} · ${q.minsLeft}m`;
 }, 60_000);
+
+const WATCH_KEY = 'batcomputer_night_watch';
+let nightWatch = localStorage.getItem(WATCH_KEY) === '1';
+if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
+
+function toggleNightWatch() {
+  nightWatch = !nightWatch;
+  if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
+  else document.documentElement.removeAttribute('data-watch');
+  try { localStorage.setItem(WATCH_KEY, nightWatch ? '1' : '0'); } catch (_) {}
+  caveAudio.tick();
+  toast(nightWatch ? 'Night Watch protocol active' : 'Standard Cave lighting restored');
+  render();
+}
+
+function playBootIntro(force = false) {
+  try {
+    if (!force && sessionStorage.getItem('batcomputer_boot_seen') === '1') return;
+    sessionStorage.setItem('batcomputer_boot_seen', '1');
+  } catch (_) {}
+  const root = document.getElementById('boot-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div id="boot-overlay" role="presentation" title="Click to enter">
+      <div class="boot-bat">${ICONS.bat.replace('w-8 h-3.5', 'w-full h-auto')}</div>
+      <div class="boot-lines">
+        <span>Gotham Network · Encrypted Link</span>
+        <span>Case Archive · 2027 Ready</span>
+        <span>Welcome back, Mr. Wayne.</span>
+      </div>
+    </div>
+  `;
+  const ov = document.getElementById('boot-overlay');
+  const dismiss = () => {
+    ov?.classList.add('skip');
+    setTimeout(() => { root.innerHTML = ''; }, 240);
+  };
+  ov?.addEventListener('click', dismiss);
+  setTimeout(() => { if (document.getElementById('boot-overlay') === ov) root.innerHTML = ''; }, 2750);
+}
 
 const THEME_KEY = 'batcomputer_2027_theme';
 
@@ -69,7 +112,16 @@ const focus = { open: false, minimized: false, mode: 'focus25', durationSec: 150
 // Command Palette
 let cmdOpen = false, cmdQuery = '', cmdIndex = 0;
 
+const IS_MAC = /mac/i.test(navigator.platform || navigator.userAgent || '');
+const CMD_KEY = IS_MAC ? '⌘K' : 'Ctrl+K';
+
 const holo = new Holo3D();
+const caveAudio = new CaveAudio();
+let tasksMode = 'tasks'; // 'tasks' | 'calendar'
+let progressMode = 'habits'; // 'habits' | 'goals' | 'review'
+let anatomyLayer = 'all'; // 'all' | 'muscle' | 'neural' | 'cardio'
+let anatomyView = 'front'; // 'front' | 'back'
+let anatomyZone = 'upper'; // 'mind' | 'upper' | 'core' | 'legs'
 const sync = new SyncClient((info) => {
   syncInfo = info;
   const pill = document.getElementById('sync-pill');
@@ -103,16 +155,24 @@ function todoStatus(t) {
   return t.status === 'in_progress' ? 'in_progress' : 'todo';
 }
 
+function rollingDays(count = 7) {
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const out = [];
+  for (let off = -(count - 1); off <= 0; off++) out.push({ key: isoDate(addDays(base, off)) });
+  return out;
+}
+
 function computeStats() {
   const totalTodos = state.todos.length;
   const doneTodos = state.todos.filter((t) => t.completed).length;
   const todoPct = totalTodos ? Math.round((doneTodos / totalTodos) * 100) : 0;
 
-  const todayKey = isoDate(new Date());
-  const elapsed = getWeekDays(0).filter((x) => x.key <= todayKey);
-  const denom = state.habits.length * Math.max(1, elapsed.length);
+  // Rolling last-7-days window so Monday mornings never reset your progress to 0%!
+  const days = rollingDays(7);
+  const denom = state.habits.length * Math.max(1, days.length);
   let hits = 0;
-  state.habits.forEach((h) => elapsed.forEach((x) => { if (isHabitDone(h, x.key)) hits += 1; }));
+  state.habits.forEach((h) => days.forEach((x) => { if (isHabitDone(h, x.key)) hits += 1; }));
   const habitPct = denom ? Math.round((hits / denom) * 100) : 0;
 
   const goalPct = state.goals.length
@@ -120,7 +180,9 @@ function computeStats() {
     : 0;
 
   const bestStreak = state.habits.reduce((m, h) => Math.max(m, streaks(h).current), 0);
-  return { totalTodos, doneTodos, todoPct, habitPct, goalPct, bestStreak, overall: Math.round(todoPct * 0.35 + habitPct * 0.35 + goalPct * 0.30) };
+  // Single source of truth score across Command, Body, and sidebar
+  const overall = Math.round(todoPct * 0.30 + habitPct * 0.40 + goalPct * 0.30);
+  return { totalTodos, doneTodos, todoPct, habitPct, goalPct, bestStreak, overall };
 }
 
 function getNonNegotiable() {
@@ -151,37 +213,167 @@ function computeVulnerabilities() {
     issues.push({ severity: 'high', label: `Non-Negotiable open: ${nn.title}`, action: 'focus', id: nn.id, cta: 'Focus' });
   }
 
-  const urgentOpen = state.todos.filter((t) => !t.completed && t.priority === 'critical').length;
-  if (urgentOpen > 0) {
-    issues.push({ severity: 'critical', label: `${urgentOpen} urgent directive${urgentOpen > 1 ? 's' : ''} unresolved tonight`, action: 'tab', tab: 'today', cta: 'Open' });
+  const urgentList = state.todos.filter((t) => !t.completed && t.priority === 'critical');
+  if (urgentList.length > 0 && (!nn || nn.id !== urgentList[0].id || urgentList.length > 1)) {
+    const first = urgentList.find((t) => !nn || t.id !== nn.id) || urgentList[0];
+    issues.push({ severity: 'critical', label: `Urgent task: ${first.title}`, action: 'tab', tab: 'tasks', cta: 'View' });
   }
 
   state.habits.forEach((h) => {
     const val = Number((h.logs || {})[todayKey] || 0);
-    if (val < Number(h.target || 1)) {
+    const target = Number(h.target || 1);
+    if (val < target) {
       const s = streaks(h).current;
+      const isSleep = /sleep/i.test(h.name);
+      const isRead = /read/i.test(h.name);
+      const delta = isSleep ? Math.max(0, target - val) : isRead ? 10 : Number(h.step || 1);
+      const cta = isSleep ? `Log ${target}h` : isRead ? '+10p' : h.unit === 'session' ? 'Done' : `+${delta}${h.unit === 'L' ? 'L' : ''}`;
       issues.push({
-        severity: s > 0 ? 'critical' : 'warn',
-        label: s > 0 ? `${h.name} (${s}d streak at risk — ${val}/${h.target} ${h.unit})` : `${h.name} incomplete (${val}/${h.target} ${h.unit})`,
+        severity: s > 0 ? 'high' : 'warn',
+        label: `${h.name}: ${val} / ${target} ${h.unit}${s > 0 ? ` (${s}d streak)` : ''}`,
         action: 'habit',
         id: h.id,
-        delta: h.step || 1,
-        cta: `+${h.step || 1}`
+        delta,
+        cta
       });
     }
   });
 
   if (cutoff.passed) {
-    issues.push({ severity: 'critical', label: 'Past 23:00 sleep cutoff — close session and recover', action: 'audit', cta: 'Audit' });
+    issues.push({ severity: 'critical', label: 'Past 23:00 — wrap up and rest', action: 'audit', cta: 'Review' });
   }
 
   const verdict = issues.length === 0
-    ? 'Zero exposures. Standard met.'
-    : issues.some((i) => i.severity === 'critical')
-      ? `${issues.length} exposure${issues.length > 1 ? 's' : ''} open. Fix tonight.`
-      : `${issues.length} gap${issues.length > 1 ? 's' : ''} remaining before 23:00.`;
+    ? 'Everything done for today.'
+    : `${issues.length} item${issues.length > 1 ? 's' : ''} left before 23:00`;
 
   return { issues, verdict, cutoff };
+}
+
+// ---------- DISCIPLINE & CONSISTENCY ENGINE ----------
+function habitFloor(h) {
+  const n = (h.name || '').toLowerCase();
+  if (/read/.test(n)) return { value: 5, label: '5p floor' };
+  if (/water|hydrat/.test(n)) return { value: 1.5, label: '1.5L floor' };
+  if (/sleep/.test(n)) return { value: 6.5, label: '6.5h floor' };
+  return { value: Math.min(1, Number(h.target || 1)), label: '10m floor' };
+}
+
+function daySaved(dk) {
+  const log = (state.meta?.disciplineLog || {})[dk];
+  if (log?.verdict === 'kept' || log?.verdict === 'floor') return log.verdict;
+  const anyFull = state.habits.some((h) => isHabitDone(h, dk));
+  const anyFloor = state.habits.some((h) => Number((h.logs || {})[dk] || 0) >= habitFloor(h).value);
+  const anyTask = state.todos.some((t) => t.completed && t.dueDate === dk);
+  if (anyFull && (state.habits.filter((h) => isHabitDone(h, dk)).length >= 2 || anyTask)) return 'kept';
+  if (anyFloor || anyFull || anyTask) return 'floor';
+  return 'broken';
+}
+
+function computeDiscipline() {
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = isoDate(base);
+  const yestKey = isoDate(addDays(base, -1));
+
+  // Unbroken No-Zero-Day chain (counts today if secured, or carries from yesterday if today still open)
+  let chain = 0;
+  const startOff = daySaved(todayKey) !== 'broken' ? 0 : -1;
+  for (let off = startOff; off >= -365; off--) {
+    const dk = isoDate(addDays(base, off));
+    if (daySaved(dk) !== 'broken') chain += 1;
+    else break;
+  }
+
+  // 30-day integrity rate (days kept or saved by floor / days elapsed)
+  let saved30 = 0;
+  for (let off = -29; off <= 0; off++) {
+    if (daySaved(isoDate(addDays(base, off))) !== 'broken') saved30 += 1;
+  }
+  const integrityPct = Math.round((saved30 / 30) * 100);
+
+  // 14-day accountability ribbon
+  const ribbon = [];
+  for (let off = -13; off <= 0; off++) {
+    const dt = addDays(base, off);
+    const dk = isoDate(dt);
+    const log = (state.meta?.disciplineLog || {})[dk];
+    ribbon.push({ key: dk, label: formatShortDate(dt), status: daySaved(dk), reason: log?.reason || '', isToday: off === 0 });
+  }
+
+  // Never Miss Twice detector: missed yesterday AND still incomplete today
+  const twiceRisk = state.habits
+    .filter((h) => Number((h.logs || {})[yestKey] || 0) <= 0 && !isHabitDone(h, todayKey))
+    .map((h) => ({ habit: h, floor: habitFloor(h) }));
+
+  const todayStatus = daySaved(todayKey);
+  const pact = (state.meta?.dailyPacts || {})[todayKey] || null;
+  const floorMode = state.meta?.floorModeDate === todayKey;
+
+  return { chain, integrityPct, saved30, ribbon, twiceRisk, todayStatus, pact, floorMode, todayKey };
+}
+
+function openPactModal() {
+  const todayKey = isoDate(new Date());
+  const nn = getNonNegotiable();
+  const existing = (state.meta?.dailyPacts || {})[todayKey] || {};
+  openModal({
+    title: 'Daily Commitment Pact',
+    submitLabel: 'Sign Pact',
+    maxWidth: 'max-w-md',
+    bodyHtml: `
+      <p class="text-xs text-[var(--text-sec)] leading-relaxed">Decide once. Remove negotiation later. A signed pact eliminates excuses when motivation drops.</p>
+      <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Non-Negotiable Objective
+        <input name="taskTitle" required value="${esc(existing.taskTitle || nn?.title || '')}" class="field w-full px-3 py-2 text-sm mt-1" />
+      </label>
+      <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Deadline Today
+        <select name="deadline" class="field w-full px-3 py-2 text-sm mt-1">
+          ${['12:00', '14:00', '18:00', '21:00', '22:30'].map((t) => `<option ${existing.deadline === t || (!existing.deadline && t === '21:00') ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </label>
+      <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">If I feel tired or tempted to skip, I will:
+        <input name="fallback" required value="${esc(existing.fallback || 'Do just 5 minutes with phone in another room.')}" class="field w-full px-3 py-2 text-sm mt-1" />
+      </label>
+    `,
+    onSubmit: async (fd) => {
+      const pacts = { ...(state.meta?.dailyPacts || {}) };
+      pacts[todayKey] = {
+        taskId: nn?.id || '',
+        taskTitle: String(fd.get('taskTitle') || '').trim(),
+        deadline: String(fd.get('deadline') || '21:00'),
+        fallback: String(fd.get('fallback') || '').trim(),
+        committedAt: new Date().toISOString()
+      };
+      state.meta = { ...(state.meta || {}), dailyPacts: pacts };
+      caveAudio.confirm();
+      render();
+      await sync.send('PATCH', '/api/meta', { dailyPacts: pacts }, state);
+      toast('Daily pact signed. Hold the line.', { tone: 'ok' });
+    }
+  });
+}
+
+async function applyHabitFloor(habitId) {
+  const h = state.habits.find((x) => x.id === habitId);
+  if (!h) return;
+  const dk = isoDate(new Date());
+  const fl = habitFloor(h);
+  h.logs = h.logs || {};
+  h.logs[dk] = Math.max(Number(h.logs[dk] || 0), fl.value);
+  caveAudio.confirm();
+  render();
+  await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
+  toast(`${h.name} floor saved (${fl.label}) — chain protected`, { tone: 'ok' });
+}
+
+async function toggleFloorMode() {
+  const dk = isoDate(new Date());
+  const next = state.meta?.floorModeDate === dk ? '' : dk;
+  state.meta = { ...(state.meta || {}), floorModeDate: next };
+  caveAudio.tick();
+  render();
+  await sync.send('PATCH', '/api/meta', { floorModeDate: next }, state);
+  toast(next ? 'Floor Mode on — save the chain with minimums' : 'Full targets restored');
 }
 
 function openNightlyAuditModal() {
@@ -189,50 +381,65 @@ function openNightlyAuditModal() {
   const nn = getNonNegotiable();
   const missed = state.habits.filter((h) => !isHabitDone(h, todayKey));
   const openTasks = state.todos.filter((t) => !t.completed);
+  const autoVerdict = daySaved(todayKey);
+  const existingLog = (state.meta?.disciplineLog || {})[todayKey] || {};
   openModal({
-    title: 'Nightly Shutdown Audit',
-    submitLabel: 'Commit Debrief',
+    title: 'Nightly Verdict',
+    submitLabel: 'Seal Record',
     maxWidth: 'max-w-lg',
     bodyHtml: `
-      <div class="panel-inset p-3.5 space-y-1">
-        <p class="mono text-[10px] uppercase tracking-widest text-[var(--crimson)]">Non-Negotiable Check</p>
-        <p class="text-sm font-medium">${nn ? esc(nn.title) : 'None locked today.'}</p>
-        <p class="mono text-xs ${nn?.completed ? 'text-[var(--ok)]' : 'text-[var(--amber)]'}">${nn ? (nn.completed ? 'STATUS: EXECUTED' : 'STATUS: INCOMPLETE — NO EXCUSES') : 'Pick one before tomorrow.'}</p>
+      <div class="panel-interactive p-3.5 flex items-center justify-between gap-3">
+        <div>
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Verdict</p>
+          <p class="text-sm font-semibold mt-0.5">${nn ? esc(nn.title) : 'No objective pinned'}</p>
+        </div>
+        <select name="verdict" class="field px-2.5 py-1.5 mono text-xs uppercase">
+          <option value="kept" ${(existingLog.verdict || autoVerdict) === 'kept' ? 'selected' : ''}>Kept</option>
+          <option value="floor" ${(existingLog.verdict || autoVerdict) === 'floor' ? 'selected' : ''}>Floor</option>
+          <option value="broken" ${(existingLog.verdict || autoVerdict) === 'broken' ? 'selected' : ''}>Broken</option>
+        </select>
       </div>
       <div class="space-y-1.5">
-        <p class="mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Missed Today (${missed.length})</p>
-        ${missed.length ? missed.map((h) => `<div class="panel-inset px-3 py-2 flex items-center justify-between text-xs">
+        <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Still Open Today (${missed.length})</p>
+        ${missed.length ? missed.map((h) => `<div class="panel-inset px-3 py-1.5 flex items-center justify-between text-xs">
           <span>${esc(h.name)} (${Number((h.logs || {})[todayKey] || 0)}/${h.target} ${esc(h.unit)})</span>
-          <span class="mono text-[var(--crimson)]">EXPOSED</span>
-        </div>`).join('') : `<p class="mono text-xs text-[var(--ok)]">All protocols closed.</p>`}
+          <span class="mono text-[var(--crimson)]">OPEN</span>
+        </div>`).join('') : `<p class="mono text-xs text-[var(--ok)]">All daily habits complete.</p>`}
       </div>
-      <label class="block mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Tomorrow’s Single Non-Negotiable
-        <select name="nextId" class="field w-full px-2.5 py-2 text-xs mt-1.5">
+      <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Tomorrow’s Primary Objective
+        <select name="nextId" class="field w-full px-2.5 py-2 text-xs mt-1">
           <option value="">Keep current</option>
           ${openTasks.map((t) => `<option value="${esc(t.id)}" ${t.id === state.meta?.nonNegotiableId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}
         </select>
       </label>
-      <label class="block mono text-[10px] uppercase tracking-widest text-[var(--text-dim)]">Root Cause / One Lesson (No Excuses)
-        <textarea name="lesson" rows="2" placeholder="What caused today’s miss? How do you prevent it tomorrow?" class="field w-full p-2.5 text-xs mt-1.5"></textarea>
+      <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Honest Cause (If missed or rescued)
+        <textarea name="lesson" rows="2" placeholder="No excuses. What caused friction, and how do you block it tomorrow?" class="field w-full p-2.5 text-xs mt-1">${esc(existingLog.reason || '')}</textarea>
       </label>
     `,
     onSubmit: async (fd) => {
       const nextId = String(fd.get('nextId') || '');
+      const verdict = String(fd.get('verdict') || autoVerdict);
       const lesson = String(fd.get('lesson') || '').trim();
+      const dLog = { ...(state.meta?.disciplineLog || {}) };
+      dLog[todayKey] = { verdict, reason: lesson, savedAt: new Date().toISOString() };
+      const patch = { disciplineLog: dLog };
+      state.meta = { ...(state.meta || {}), disciplineLog: dLog };
       if (nextId) {
-        state.meta = { ...(state.meta || {}), nonNegotiableId: nextId };
-        await sync.send('PATCH', '/api/meta', { nonNegotiableId: nextId }, state);
+        state.meta.nonNegotiableId = nextId;
+        patch.nonNegotiableId = nextId;
       }
+      await sync.send('PATCH', '/api/meta', patch, state);
       if (lesson) {
         const latest = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
         if (latest) {
           latest.didntGoWell = latest.didntGoWell || [];
-          latest.didntGoWell.unshift({ id: uid('ri'), text: `[${todayKey}] ${lesson}` });
+          latest.didntGoWell.unshift({ id: uid('ri'), text: `[${todayKey} · ${verdict.toUpperCase()}] ${lesson}` });
           await sync.send('PATCH', `/api/reviews/${latest.id}`, { didntGoWell: latest.didntGoWell }, state);
         }
       }
+      caveAudio.confirm();
       render();
-      toast('Nightly audit logged. Lights out by 23:00.');
+      toast(`Day sealed: ${verdict.toUpperCase()}. Lights out by 23:00.`, { tone: verdict === 'broken' ? 'urgent' : 'ok' });
     }
   });
 }
@@ -273,8 +480,9 @@ function toast(msg, { tone = 'default', undoable = false } = {}) {
 }
 
 function syncPillInner() {
-  const dot = syncInfo.status === 'atlas' ? 'var(--ok)' : syncInfo.status === 'pending' ? 'var(--accent)' : syncInfo.status === 'offline' ? 'var(--urgent)' : 'var(--info)';
-  return `<span class="w-1.5 h-1.5 rounded-full" style="background:${dot};"></span><span>${esc(syncInfo.label)}</span>`;
+  const dot = syncInfo.status === 'atlas' ? 'var(--ok)' : syncInfo.status === 'pending' ? 'var(--amber)' : syncInfo.status === 'offline' ? 'var(--crimson)' : 'var(--platinum)';
+  const text = syncInfo.status === 'atlas' ? 'Saved' : syncInfo.status === 'pending' ? 'Saving…' : syncInfo.status === 'offline' ? 'Offline' : 'Local';
+  return `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${dot};"></span><span>${text}</span>`;
 }
 
 function applyTheme(t) {
@@ -294,135 +502,112 @@ function priorityPill(p) {
 
 let railCollapsed = localStorage.getItem('batcomputer_rail_collapsed') === '1';
 
-// ---------- Left Command Rail (Desktop) + Mobile Bottom Dock ----------
+// ---------- Clean 5-Tab Navigation: Desktop Left Rail + Zero-Scroll Mobile Dock ----------
 function renderHeader() {
   const st = computeStats();
   const theme = document.documentElement.getAttribute('data-theme') || 'dark';
   const openTodos = state.todos.filter((t) => !t.completed).length;
   const openGroc = state.groceries.filter((g) => !g.checked).length;
-  const cutoff = timeToCutoff(23, 0);
 
-  const groups = [
-    {
-      title: 'Command',
-      items: [
-        { id: 'overview', num: '01', label: 'Overview', short: 'Home', icon: ICONS.overview },
-        { id: 'training', num: '02', label: 'Training', short: 'Train', icon: ICONS.shield }
-      ]
-    },
-    {
-      title: 'Execution',
-      items: [
-        { id: 'today', num: '03', label: 'Today', short: 'Today', icon: ICONS.today, count: openTodos || '' },
-        { id: 'calendar', num: '04', label: 'Calendar', short: 'Cal', icon: ICONS.calendar },
-        { id: 'habits', num: '05', label: 'Habits', short: 'Habits', icon: ICONS.habits, count: st.bestStreak ? `${st.bestStreak}d` : '' }
-      ]
-    },
-    {
-      title: 'Archive',
-      items: [
-        { id: 'goals', num: '06', label: 'Goals', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
-        { id: 'review', num: '07', label: 'Review', short: 'Review', icon: ICONS.review },
-        { id: 'groceries', num: '08', label: 'Groceries', short: 'Supply', icon: ICONS.groceries, count: openGroc || '' }
-      ]
-    }
+  const navItems = [
+    { id: 'overview', num: '01', label: 'Command', short: 'Home', icon: ICONS.overview, count: `${st.overall}%` },
+    { id: 'physique', num: '02', label: 'Body', short: 'Body', icon: ICONS.physique },
+    { id: 'tasks', num: '03', label: 'Tasks', short: 'Tasks', icon: ICONS.today, count: openTodos || '' },
+    { id: 'progress', num: '04', label: 'Progress', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
+    { id: 'groceries', num: '05', label: 'List', short: 'List', icon: ICONS.groceries, count: openGroc || '' }
   ];
-  const allTabs = groups.flatMap((g) => g.items);
+
+  const isActive = (id) => {
+    if (id === 'tasks') return activeTab === 'tasks' || activeTab === 'today' || activeTab === 'calendar';
+    if (id === 'progress') return activeTab === 'progress' || activeTab === 'habits' || activeTab === 'goals' || activeTab === 'review';
+    return activeTab === id;
+  };
 
   return `
-    <aside class="cmd-rail ${railCollapsed ? 'collapsed' : ''}" aria-label="Batcomputer navigation">
-      <div class="space-y-6">
+    <aside class="cmd-rail ${railCollapsed ? 'collapsed' : ''}" aria-label="Main navigation">
+      <div class="space-y-7">
         <button data-tab="overview" class="rail-brand flex items-center gap-3 w-full text-left cursor-pointer px-1">
           <div class="w-10 h-9 shrink-0 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">
             ${ICONS.bat}
           </div>
           <div class="rail-meta min-w-0">
-            <div class="display text-base font-bold tracking-[0.14em] leading-none text-[var(--text)]">Batcomputer</div>
-            <div class="mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-dim)] mt-1 flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-[var(--crimson)] pulse-red"></span>
-              <span>Oracle · 2027</span>
+            <div class="display text-base font-bold tracking-[0.12em] uppercase leading-none text-[var(--text)]">Batcomputer</div>
+            <div class="mono text-[10px] text-[var(--text-dim)] mt-1 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-[var(--crimson)]" style="box-shadow:0 0 8px var(--crimson);"></span>
+              <span>Gotham · ${esc(formatShortDate(new Date()))}</span>
             </div>
           </div>
         </button>
 
-        <nav class="space-y-5">
-          ${groups.map((g) => `
-            <div>
-              <p class="rail-group-title">${g.title}</p>
-              <div class="space-y-0.5">
-                ${g.items.map((t) => `
-                  <button data-tab="${t.id}" class="rail-item ${activeTab === t.id ? 'active' : ''}" title="${t.label}">
-                    <span class="rail-num">${t.num}</span>
-                    <span class="rail-icon shrink-0">${t.icon}</span>
-                    <span class="rail-label">${t.label}</span>
-                    ${t.count !== undefined && t.count !== '' ? `<span class="rail-badge">${t.count}</span>` : ''}
-                  </button>
-                `).join('')}
-              </div>
-            </div>
+        <nav class="space-y-1.5">
+          ${navItems.map((t) => `
+            <button data-tab="${t.id}" class="rail-item ${isActive(t.id) ? 'active' : ''}" title="${t.label}">
+              <span class="rail-num">${t.num}</span>
+              <span class="rail-icon shrink-0">${t.icon}</span>
+              <span class="rail-label">${t.label}</span>
+              ${t.count !== undefined && t.count !== '' ? `<span class="rail-badge">${t.count}</span>` : ''}
+            </button>
           `).join('')}
         </nav>
       </div>
 
       <div class="space-y-2.5 pt-4 border-t border-[var(--line)]">
-        <div class="rail-meta px-2.5 py-2 rounded-lg bg-[rgba(255,255,255,0.03)] border border-[var(--line-soft)] space-y-1">
-          <div class="flex justify-between mono text-[9.5px] uppercase tracking-wider">
-            <span class="text-[var(--text-dim)]">Cutoff 23:00</span>
-            <span class="${cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${esc(cutoff.label)}</span>
-          </div>
-          <p class="mono text-[9.5px] text-[var(--text-dim)]">${esc(formatLongDate(new Date()))}</p>
-        </div>
-
-        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-[11px] flex items-center justify-between gap-2" title="Command palette (Ctrl+K)">
-          <span class="flex items-center gap-2">${ICONS.search}<span class="rail-label">Command</span></span>
-          <kbd class="rail-meta mono text-[10px] text-[var(--text-dim)]">⌘K</kbd>
+        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-[11px] ${railCollapsed ? 'justify-center' : 'justify-between'} gap-2" title="Command palette (${CMD_KEY})">
+          <span class="flex items-center gap-2">${ICONS.search}<span class="rail-label">Search</span></span>
+          <kbd class="rail-meta mono text-[10px] text-[var(--text-dim)]">${CMD_KEY}</kbd>
         </button>
 
-        <button id="btn-focus" class="btn-secondary w-full px-2.5 py-2 text-[11px] flex items-center justify-center gap-2 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
+        <button id="btn-rain" class="btn-secondary w-full px-2.5 py-2 text-[11px] justify-center gap-2 ${caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Toggle Batcave rain ambience">
+          ${ICONS.rain}
+          <span class="rail-label mono">${caveAudio.active ? 'Rain: On' : 'Cave Rain'}</span>
+        </button>
+
+        <button id="btn-focus" class="btn-secondary w-full px-2.5 py-2 text-[11px] justify-center gap-2 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
           ${ICONS.timer}
           <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Focus Timer'}</span>
         </button>
 
         <div class="flex items-center justify-between gap-1 pt-1">
-          <span id="sync-pill" class="rail-meta px-2 py-1 text-[10px] mono flex items-center gap-1.5 text-[var(--text-sec)] truncate">
+          <span id="sync-pill" class="rail-meta px-1.5 py-1 text-[10.5px] mono flex items-center gap-1.5 text-[var(--text-dim)]">
             ${syncPillInner()}
           </span>
           <div class="flex items-center gap-0.5 ${railCollapsed ? 'mx-auto flex-col' : ''}">
-            <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.3"' : ''}>${ICONS.undo}</button>
-            <button id="btn-theme" class="btn-icon p-1.5" title="Toggle theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
+            <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.45"' : ''}>${ICONS.undo}</button>
+            <button id="btn-theme" class="btn-icon p-1.5" title="Switch theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
             <button id="btn-rail-toggle" class="btn-icon p-1.5" title="${railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${railCollapsed ? ICONS.next : ICONS.prev}</button>
           </div>
         </div>
       </div>
     </aside>
 
-    <!-- Mobile Compact Topbar + Floating Bottom Dock -->
+    <!-- Mobile Topbar + Zero-Scroll 5-Icon Bottom Dock -->
     <div class="mobile-topbar">
       <button data-tab="overview" class="flex items-center gap-2.5 cursor-pointer">
         <div class="w-9 h-8 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">${ICONS.bat}</div>
-        <span class="display text-base font-bold tracking-[0.14em]">Batcomputer</span>
+        <span class="display text-base font-bold tracking-[0.1em] uppercase">Batcomputer</span>
       </button>
       <div class="flex items-center gap-1">
-        <button id="btn-cmd-m" class="btn-icon p-1.5">${ICONS.search}</button>
-        <button id="btn-focus-m" class="btn-icon p-1.5">${ICONS.timer}</button>
-        <button id="btn-theme-m" class="btn-icon p-1.5">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
+        <button id="btn-cmd-m" class="btn-icon p-1.5" aria-label="Search">${ICONS.search}</button>
+        <button id="btn-focus-m" class="btn-icon p-1.5" aria-label="Timer">${ICONS.timer}</button>
+        <button id="btn-theme-m" class="btn-icon p-1.5" aria-label="Theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
       </div>
     </div>
 
-    <nav class="mobile-dock scroll-thin" aria-label="Mobile navigation">
-      ${allTabs.map((t) => `
-        <button data-tab="${t.id}" class="dock-btn ${activeTab === t.id ? 'active' : ''}">
+    <nav class="mobile-dock" aria-label="Mobile navigation">
+      ${navItems.map((t) => `
+        <button data-tab="${t.id}" class="dock-btn ${isActive(t.id) ? 'active' : ''}">
           ${t.icon}
-          <span>${t.short || t.label.slice(0, 6)}</span>
+          <span>${t.short}</span>
         </button>
       `).join('')}
     </nav>
   `;
 }
 
-// ---------- VIEW: OVERVIEW ----------
+// ---------- VIEW: COMMAND (WORK FIRST, ZERO TRUNCATION, COMPACT 3D SIGIL) ----------
 function renderOverview() {
   const st = computeStats();
+  const disc = computeDiscipline();
   const todayKey = isoDate(new Date());
   const openTodos = state.todos
     .filter((t) => !t.completed)
@@ -431,6 +616,8 @@ function renderOverview() {
   const vuln = computeVulnerabilities();
   const nn = getNonNegotiable();
   const q = getHourlyQuote(quoteOffset);
+  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
+  const rules = state.meta?.contingencies || [];
 
   const today = new Date();
   const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -443,191 +630,253 @@ function renderOverview() {
   }
 
   return `
-    <div class="space-y-5 fade-in">
-      <!-- Widescreen Cinematic Batcave Glass Console -->
-      <section class="batcave-hero reg-frame holo-box ${holoFullscreen ? 'fullscreen' : 'min-h-[296px] lg:min-h-[308px]'} grid grid-cols-1 lg:grid-cols-12">
-        <div class="${holoFullscreen ? 'hidden' : 'lg:col-span-5'} p-5 flex flex-col justify-between gap-3.5 relative z-10 border-b lg:border-b-0 lg:border-r border-[var(--hairline)]">
+    <div class="space-y-4 fade-in">
+      <!-- Top Header: Calm single-source readiness + Sleep cutoff -->
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div class="px-3 py-2 -mx-3 -my-2 rounded-lg" style="background:linear-gradient(90deg, rgba(5,7,10,0.58) 0%, rgba(5,7,10,0.28) 72%, transparent 100%);">
+          <p class="mono text-[11px] text-[var(--text-sec)] uppercase tracking-wider" style="text-shadow:0 1px 10px rgba(0,0,0,0.95);">Gotham Case Log · ${esc(vuln.verdict)}</p>
+          <h1 class="display text-2xl sm:text-3xl font-bold text-[var(--text)] mt-0.5 uppercase tracking-[0.06em]" style="text-shadow:0 2px 16px rgba(0,0,0,0.85);">Command Center</h1>
+        </div>
+        <div class="flex items-center gap-4 flex-wrap">
           <div>
-            <p class="mono text-[10px] uppercase tracking-[0.22em] text-[var(--crimson)]">${esc(vuln.verdict)}</p>
-            <div class="flex items-baseline gap-4 mt-2">
-              <span class="display text-5xl sm:text-6xl font-bold leading-none text-[var(--text)]">${st.overall}<span class="text-2xl text-[var(--amber)]">%</span></span>
-              <div class="mono text-[11px] uppercase tracking-wider text-[var(--text-sec)] leading-snug">
-                <div>Operational</div>
-                <div class="text-[var(--text-dim)]">Readiness // 2027</div>
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Overall Score</p>
+            <p class="display text-2xl font-bold text-[var(--amber)] leading-tight">${st.overall}%</p>
+          </div>
+          <div class="h-8 w-px bg-[var(--line)]"></div>
+          <div>
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] whitespace-nowrap">Sleep by 23:00</p>
+            <p class="display text-xl sm:text-2xl font-bold leading-tight whitespace-nowrap ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
+          </div>
+          <button id="btn-watch" class="${nightWatch ? 'btn-danger' : 'btn-secondary'} px-3 py-2 text-[11px]" title="Toggle red-light stealth cave mode">${nightWatch ? 'Night Watch: On' : 'Night Watch'}</button>
+          <button id="btn-audit" class="btn-danger px-3 py-2 text-[11px]">Nightly Verdict</button>
+        </div>
+      </div>
+
+      <!-- DISCIPLINE CHAIN BAR: No-Zero-Day Chain + 14-Day Accountability Strip -->
+      <section class="panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-5 flex-wrap">
+          <div>
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">No-Zero-Day Chain</p>
+            <p class="display text-2xl font-bold leading-tight ${disc.todayStatus === 'broken' ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${disc.chain} <span class="text-sm font-semibold text-[var(--text-sec)]">${disc.chain === 1 ? 'DAY' : 'DAYS'}</span></p>
+          </div>
+          <div class="h-7 w-px bg-[var(--line)] hidden sm:block"></div>
+          <div>
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">30-Day Integrity</p>
+            <p class="display text-xl font-bold leading-tight text-[var(--text)]">${disc.integrityPct}% <span class="mono text-[10px] text-[var(--text-dim)] font-normal">${disc.saved30}/30</span></p>
+          </div>
+          <div class="flex items-center gap-1" title="Last 14 days: Gold = Kept, Dim Amber = Floor, Red = Missed">
+            ${disc.ribbon.map((d) => {
+              const bg = d.status === 'kept' ? 'var(--amber)' : d.status === 'floor' ? 'rgba(244,196,48,0.42)' : 'rgba(239,68,68,0.45)';
+              return `<span class="w-3 h-5 rounded-[3px] transition ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}" style="background:${bg};" data-tip="${esc(`${d.label}: ${d.status.toUpperCase()}${d.reason ? ` — ${d.reason}` : ''}`)}"></span>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="mono text-[10.5px] uppercase px-2.5 py-1 rounded border ${disc.todayStatus === 'kept' ? 'border-[var(--ok)] text-[var(--ok)]' : disc.todayStatus === 'floor' ? 'border-[var(--amber-line)] text-[var(--amber)]' : 'border-[var(--crimson-line)] text-[var(--crimson)]'}">${disc.todayStatus === 'kept' ? 'Today Secured' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'At Risk Today'}</span>
+          <button id="btn-pact" class="${disc.pact ? 'btn-secondary' : 'btn-primary'} px-3 py-1.5 text-[11px]">${disc.pact ? 'Edit Pact' : 'Sign Daily Pact'}</button>
+        </div>
+      </section>
+
+      ${disc.twiceRisk.length ? `
+        <section class="panel px-5 py-3 flex flex-wrap items-center justify-between gap-3" style="border-left: 3px solid var(--crimson); background: linear-gradient(90deg, rgba(239,68,68,0.16) 0%, var(--glass) 60%);">
+          <div class="min-w-0">
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--crimson)] font-semibold">Never Miss Twice Alert</p>
+            <p class="text-sm text-[var(--text)]">Missed yesterday: <strong>${esc(disc.twiceRisk.map((r) => r.habit.name).join(', '))}</strong>. Do it full or save the streak with the floor today.</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            ${disc.twiceRisk.slice(0, 2).map((r) => `
+              <button data-floor-habit="${r.habit.id}" class="btn-secondary px-2.5 py-1.5 text-[11px]">${esc(r.habit.name)}: ${esc(r.floor.label)}</button>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- ABOVE THE FOLD: Work First (7 cols) + Compact 3D Bat Emblem (5 cols) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <section class="lg:col-span-7 panel p-5 space-y-4 overflow-hidden">
+          <div class="pointer-events-none absolute -bottom-6 -right-4 text-[var(--amber)] opacity-[0.045] scale-[4.2] origin-bottom-right" aria-hidden="true">${ICONS.bat}</div>
+          <div class="flex items-center justify-between gap-2 relative z-10">
+            <h2 class="display text-sm font-bold uppercase tracking-[0.08em] text-[var(--text)]">Today’s Focus</h2>
+            <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">All tasks →</button>
+          </div>
+
+          ${nn ? `
+            <div class="row-focus px-4 py-3.5 flex flex-col sm:flex-row sm:items-center gap-3 relative z-10">
+              <div class="flex items-start gap-3 flex-1 min-w-0">
+                <button data-toggle-todo="${nn.id}" class="check mt-0.5 ${nn.completed ? 'on' : ''}" aria-label="Complete main focus">${nn.completed ? ICONS.check : ''}</button>
+                <div class="flex-1 min-w-0">
+                  <p class="mono text-[10px] uppercase tracking-wider text-[var(--crimson)]">Primary Objective</p>
+                  <p class="text-[15px] font-semibold leading-snug text-[var(--text)] ${nn.completed ? 'line-through text-[var(--text-dim)]' : ''}">${esc(nn.title)}</p>
+                  ${disc.pact ? `<p class="mono text-[10.5px] text-[var(--amber)] mt-1">Pact signed · by ${esc(disc.pact.deadline)} · fallback: ${esc(disc.pact.fallback)}</p>` : ''}
+                </div>
               </div>
+              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-3.5 py-2 shrink-0 self-start sm:self-center">Start Focus</button>` : `<span class="mono text-xs text-[var(--ok)] font-semibold">Done</span>`}
+            </div>
+          ` : ''}
+
+          <div class="space-y-1">
+            ${openTodos.filter((t) => t.id !== nn?.id).slice(0, 4).map((t) => `
+              <div class="panel-inset px-3 py-2.5 flex items-start sm:items-center gap-3">
+                <button data-toggle-todo="${t.id}" class="check mt-0.5 sm:mt-0" aria-label="Complete ${esc(t.title)}"></button>
+                <span class="text-sm flex-1 leading-snug text-[var(--text)]">${esc(t.title)}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${priorityPill(t.priority)}
+                  <button data-lock-nn="${t.id}" class="btn-util px-2 py-1 text-[10px]" title="Pin as Main Focus">Pin</button>
+                </div>
+              </div>
+            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-4 text-center">No remaining tasks today.</p>`}
+          </div>
+
+          <div class="pt-3 border-t border-[var(--line-soft)] space-y-2.5 relative z-10">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Habits (${st.habitPct}% last 7d)${disc.floorMode ? ' · <span class="text-[var(--amber)]">FLOOR MODE</span>' : ''}</p>
+              <div class="flex items-center gap-3">
+                <button id="btn-floor-mode" class="mono text-[11px] ${disc.floorMode ? 'text-[var(--amber)]' : 'text-[var(--text-dim)] hover:text-[var(--text)]'} cursor-pointer">${disc.floorMode ? 'Exit Floor Mode' : 'Hard day? Floor'}</button>
+                <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Weekly grid →</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${state.habits.map((h) => {
+                const val = Number((h.logs || {})[todayKey] || 0);
+                const fl = habitFloor(h);
+                const fullTarget = Number(h.target || 1);
+                const target = disc.floorMode ? fl.value : fullTarget;
+                const done = val >= target;
+                const isSleep = /sleep/i.test(h.name);
+                const isRead = /read/i.test(h.name);
+                const delta = isSleep ? Math.max(0, target - val) : disc.floorMode ? Math.max(0, fl.value - val) : isRead ? 10 : Number(h.step || 1);
+                const cta = done ? (val >= fullTarget ? 'Done' : 'Floor') : (disc.floorMode ? fl.label : isSleep ? `Log ${target}h` : isRead ? '+10p' : h.unit === 'session' ? 'Log' : `+${delta}${h.unit === 'L' ? 'L' : ''}`);
+                return `<div class="panel-interactive px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="text-xs font-semibold text-[var(--text)]">${esc(h.name)}</p>
+                    <p class="mono text-[10.5px] ${done ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}">${val} / ${target} ${esc(h.unit)}</p>
+                  </div>
+                  <button ${done ? 'disabled' : (disc.floorMode ? `data-floor-habit="${h.id}"` : `data-step-habit="${h.id}" data-delta="${delta}"`)} class="${done ? 'btn-util opacity-60 cursor-default' : 'btn-secondary'} px-2.5 py-1 text-[10.5px] shrink-0">${cta}</button>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </section>
+
+        <!-- Compact Brave Arkham Sovereign 3D Bat Stage -->
+        <section class="lg:col-span-5 batcave-hero reticle-corners holo-box flex flex-col justify-between ${holoFullscreen ? 'fullscreen' : 'min-h-[300px]'}">
+          <div class="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2 relative z-10">
+            <div class="mode-bar">
+              ${[['emblem', 'Emblem'], ['city', 'Gotham'], ['data', 'Stats']].map(([m, l]) => `
+                <button data-holo-mode="${m}" class="btn-mode ${holo.mode === m ? 'active' : ''}">${l}</button>
+              `).join('')}
+            </div>
+            <div class="flex items-center gap-1">
+              <button id="holo-reset" class="btn-util px-2 py-1 text-[10px]">Reset</button>
+              <button id="holo-full" class="btn-util p-1.5" title="Fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
             </div>
           </div>
 
-          <div class="space-y-2">
+          <div class="${holoFullscreen ? 'flex-1 h-full' : 'h-[235px] sm:h-[260px]'} relative w-full">
+            <canvas id="holo-canvas" aria-label="Interactive 3D Bat emblem"></canvas>
+            ${holoFullscreen ? `<button id="holo-full-exit" class="btn-secondary absolute top-3 right-3 px-3 py-1.5 text-xs z-20">Exit</button>` : ''}
+          </div>
+
+          <!-- Quiet Hourly Quote integrated cleanly under the Emblem -->
+          <div class="${holoFullscreen ? 'hidden' : ''} px-4 py-3 border-t border-[var(--line-soft)] flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p id="hourly-quote-text" class="text-xs text-[var(--text-sec)] leading-relaxed">“${esc(q.text)}”</p>
+              <p class="mono text-[10px] text-[var(--text-dim)] mt-1">
+                <span id="hourly-quote-src">— ${esc(cleanSrc)}</span>
+                <span class="mx-1 opacity-50">·</span>
+                <span id="hourly-quote-meta">#${q.index}/${q.total} · ${q.minsLeft}m</span>
+              </p>
+            </div>
+            <div class="flex items-center shrink-0">
+              <button id="q-prev" class="btn-icon p-1" aria-label="Previous quote">${ICONS.prev}</button>
+              <button id="q-next" class="btn-icon p-1" aria-label="Next quote">${ICONS.next}</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Row: 2027 Goals Snapshot + 12-Week Consistency Heatmap -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section class="lg:col-span-5 panel p-5 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h2 class="display text-sm font-bold uppercase tracking-[0.08em]">2027 Goals</h2>
+            <button data-tab="goals" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Open →</button>
+          </div>
+          <div class="space-y-3">
             ${state.goals.slice(0, 3).map((g) => {
               const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
-              return `<div class="space-y-1">
-                <div class="flex justify-between mono text-[10px] uppercase tracking-wider">
-                  <span class="text-[var(--text-sec)] truncate pr-2">${esc(g.title)}</span>
-                  <span class="text-[var(--amber)]">${pct}%</span>
+              return `<div class="space-y-1.5">
+                <div class="flex justify-between text-xs">
+                  <span class="font-medium text-[var(--text)]">${esc(g.title)}</span>
+                  <span class="mono text-[var(--amber)]">${g.current} / ${g.target} ${esc(g.unit || '')} · ${pct}%</span>
                 </div>
                 <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? 'var(--ok)' : 'var(--amber)'};"></div></div>
               </div>`;
             }).join('')}
           </div>
-
-          <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
-            <div class="flex gap-1">
-              ${[['emblem', 'Emblem'], ['city', 'Gotham Map'], ['data', 'Telemetry']].map(([m, l]) => `
-                <button data-holo-mode="${m}" class="px-2.5 py-1 mono text-[10px] uppercase tracking-wider border cursor-pointer transition ${holo.mode === m ? 'border-[var(--amber)] bg-[var(--amber-soft)] text-[var(--amber)]' : 'border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)]'}">${l}</button>
+          ${latestRev?.topThree?.length ? `
+            <div class="pt-3 border-t border-[var(--line-soft)] space-y-1.5">
+              <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Weekly Priorities</p>
+              ${latestRev.topThree.slice(0, 3).map((item, i) => `
+                <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="panel-inset w-full px-2.5 py-1.5 flex items-center gap-2.5 text-left cursor-pointer">
+                  <span class="check ${item.done ? 'on' : ''}">${item.done ? ICONS.check : ''}</span>
+                  <span class="text-xs flex-1 ${item.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text)]'}">${i + 1}. ${esc(item.text)}</span>
+                </button>
               `).join('')}
             </div>
-            <div class="flex gap-1">
-              <button id="btn-audit" class="px-2.5 py-1 mono text-[10px] uppercase tracking-wider border border-[var(--crimson-line)] bg-[var(--crimson-soft)] text-[var(--crimson)] cursor-pointer hover:brightness-110">Audit</button>
-              <button id="holo-reset" class="px-2 py-1 mono text-[10px] uppercase border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Reset</button>
-              <button id="holo-full" class="p-1.5 border border-[var(--hairline)] text-[var(--text-dim)] hover:text-[var(--amber)] cursor-pointer" title="Toggle fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="${holoFullscreen ? 'col-span-12 h-full' : 'lg:col-span-7 h-[280px] lg:h-full lg:min-h-[308px]'} relative">
-          <canvas id="holo-canvas" aria-label="Interactive 3D Batcomputer display"></canvas>
-          ${holoFullscreen ? `<button id="holo-full-exit" class="absolute top-3 right-3 px-3 py-1.5 mono text-[11px] uppercase bg-[var(--panel-solid)] border border-[var(--amber-line)] text-[var(--amber)] cursor-pointer z-20">Exit Fullscreen</button>` : ''}
-          <div class="absolute bottom-2.5 right-3.5 mono text-[10px] uppercase tracking-widest text-[var(--text-dim)] pointer-events-none">
-            360° Orbit · Scroll Zoom
-          </div>
-          <div class="absolute top-2.5 left-3.5 mono text-[10px] uppercase tracking-widest text-[var(--text-dim)] pointer-events-none">
-            ${holo.mode === 'emblem' ? 'SIGIL // MK-07' : holo.mode === 'city' ? 'SECTOR // GOTHAM CITY' : 'DATA // LIVE ATLAS'}
-          </div>
-        </div>
-      </section>
-
-      <!-- Hourly Rotating Quote Strip (500 Unique Quotes) -->
-      <section class="panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div class="min-w-0 flex-1 space-y-0.5 border-l-2 border-[var(--amber)] pl-3.5">
-          <p id="hourly-quote-text" class="text-sm text-[var(--text)] leading-snug">“${esc(q.text)}”</p>
-          <p class="mono text-[11px] text-[var(--text-dim)]">
-            <span id="hourly-quote-src">— ${esc(q.source)}</span>
-            <span class="mx-1.5 opacity-40">·</span>
-            <span id="hourly-quote-meta">#${q.index}/${q.total} · next in ${q.minsLeft}m</span>
-          </p>
-        </div>
-        <div class="flex items-center gap-1 shrink-0">
-          <button id="q-prev" class="btn-icon p-1.5" title="Previous quote">${ICONS.prev}</button>
-          <button id="q-next" class="btn-icon p-1.5" title="Next quote">${ICONS.next}</button>
-        </div>
-      </section>
-
-      <!-- Flat Hairline KPI Ribbon -->
-      <div class="kpi-ribbon">
-        <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Directives Closed</p>
-          <p class="display text-3xl font-bold mt-1 text-[var(--text)]">${st.doneTodos}<span class="text-lg text-[var(--text-dim)] font-normal">/${st.totalTodos}</span></p>
-        </div>
-        <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Weekly Protocols</p>
-          <p class="display text-3xl font-bold mt-1 text-[var(--amber)]">${st.habitPct}<span class="text-lg">%</span></p>
-        </div>
-        <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Exposures Open</p>
-          <p class="display text-3xl font-bold mt-1 ${vuln.issues.length ? 'text-[var(--crimson)]' : 'text-[var(--ok)]'}">${vuln.issues.length}</p>
-        </div>
-        <div class="kpi-cell">
-          <p class="mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-dim)]">Cutoff 23:00</p>
-          <p class="display text-2xl sm:text-3xl font-bold mt-1 ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
-        </div>
-      </div>
-
-      <!-- The Non-Negotiable + Live Vulnerability Scan -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section class="lg:col-span-7 panel reg-frame p-5 space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--text)]">Non-Negotiable & Directives</h2>
-            <button data-tab="today" class="mono text-[11px] uppercase tracking-wider text-[var(--amber)] hover:underline cursor-pointer">Open Ledger →</button>
-          </div>
-          <div class="cinema-rule"></div>
-          ${nn ? `
-            <div class="panel-inset row-urgent px-4 py-3 flex items-center gap-3">
-              <button data-toggle-todo="${nn.id}" class="check ${nn.completed ? 'on' : ''}">${nn.completed ? ICONS.check : ''}</button>
-              <div class="flex-1 min-w-0">
-                <p class="mono text-[10px] uppercase tracking-widest text-[var(--crimson)]">#1 Non-Negotiable Tonight</p>
-                <p class="text-sm font-semibold truncate ${nn.completed ? 'line-through text-[var(--text-dim)]' : ''}">${esc(nn.title)}</p>
-              </div>
-              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-2.5 py-1 text-[10px]">Execute</button>` : `<span class="mono text-[10px] text-[var(--ok)]">DONE</span>`}
-            </div>
           ` : ''}
-          <div class="space-y-1.5">
-            ${openTodos.filter((t) => t.id !== nn?.id).slice(0, 3).map((t) => `
-              <div class="panel-inset px-3.5 py-2.5 flex items-center gap-3">
-                <button data-toggle-todo="${t.id}" class="check" aria-label="Complete ${esc(t.title)}"></button>
-                <span class="text-sm flex-1 min-w-0 truncate">${esc(t.title)}</span>
-                ${priorityPill(t.priority)}
-                <button data-lock-nn="${t.id}" class="btn-secondary px-1.5 py-0.5 text-[10px]" title="Lock as #1 Non-Negotiable">#1</button>
-                <button data-focus-todo="${t.id}" class="btn-icon p-1.5" title="Start focus timer">${ICONS.timer}</button>
-              </div>
-            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-3 text-center uppercase">Secondary queue clear.</p>`}
-          </div>
         </section>
 
-        <section class="lg:col-span-5 panel p-5 space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--crimson)]">Exposure Scan</h2>
-            <span class="mono text-[10px] uppercase text-[var(--text-dim)]">${vuln.issues.length} FLAG${vuln.issues.length === 1 ? '' : 'S'}</span>
-          </div>
-          <div class="cinema-rule"></div>
-          <div class="space-y-2">
-            ${vuln.issues.length ? vuln.issues.slice(0, 5).map((iss) => `
-              <div class="panel-inset px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                <span class="min-w-0 truncate ${iss.severity === 'critical' ? 'text-[var(--text)]' : 'text-[var(--text-sec)]'}">${esc(iss.label)}</span>
-                <button data-vuln-action="${iss.action}" data-vuln-id="${esc(iss.id || '')}" data-vuln-tab="${esc(iss.tab || '')}" data-vuln-delta="${iss.delta || 1}" class="btn-secondary px-2 py-0.5 text-[10px] shrink-0 uppercase">${esc(iss.cta)}</button>
-              </div>
-            `).join('') : `<div class="panel-inset p-5 text-center mono text-xs text-[var(--ok)] uppercase tracking-wider">No exposures detected. Hold the standard.</div>`}
-          </div>
-        </section>
-      </div>
-
-      <!-- Heatmap + Top 3 Priorities -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section class="lg:col-span-7 panel p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em]">12-Week Discipline Log</h2>
-            <div class="flex items-center gap-1.5 mono text-[10px] uppercase text-[var(--text-dim)]">
-              <span>0</span>
-              <span class="w-2.5 h-2.5 bg-[var(--panel-inset)] border border-[var(--hairline)]"></span>
-              <span class="w-2.5 h-2.5" style="background:rgba(242,184,36,0.38)"></span>
-              <span class="w-2.5 h-2.5" style="background:var(--amber)"></span>
-              <span>MAX</span>
+        <section class="lg:col-span-7 panel p-5 space-y-3.5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h2 class="display text-sm font-bold uppercase tracking-[0.08em]">12-Week Consistency</h2>
+            <div class="flex items-center gap-1.5 mono text-[10px] text-[var(--text-dim)]">
+              <span>Less</span>
+              <span class="w-2.5 h-2.5 rounded-sm bg-[var(--card-soft)] border border-[var(--line)]"></span>
+              <span class="w-2.5 h-2.5 rounded-sm" style="background:rgba(244,196,48,0.38)"></span>
+              <span class="w-2.5 h-2.5 rounded-sm" style="background:var(--amber)"></span>
+              <span>More</span>
             </div>
           </div>
           <div class="overflow-x-auto scroll-thin pb-1">
             <div class="grid grid-flow-col grid-rows-7 gap-1 w-max">
               ${hmCells.map((c) => {
-                const bg = c.ratio === 0 ? 'var(--panel-inset)' : c.ratio < 0.5 ? 'rgba(242,184,36,0.28)' : c.ratio < 1 ? 'rgba(242,184,36,0.62)' : 'var(--amber)';
-                return `<div class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--hairline)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits`)}"></div>`;
+                const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.30)' : c.ratio < 1 ? 'rgba(244,196,48,0.62)' : 'var(--amber)';
+                return `<div class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits`)}"></div>`;
               }).join('')}
             </div>
           </div>
-          <div class="pt-3 border-t border-[var(--hairline)] flex items-center justify-between flex-wrap gap-2">
-            <span class="mono text-[11px] text-[var(--text-dim)]">JSON ARCHIVE // ATLAS SYNC</span>
+          <div class="pt-3 border-t border-[var(--line-soft)] flex items-center justify-between flex-wrap gap-2">
+            <span class="mono text-[11px] text-[var(--text-dim)]">Backup & restore your planner JSON</span>
             <div class="flex gap-2">
-              <button id="btn-export" class="btn-secondary px-2.5 py-1 text-[11px] uppercase flex items-center gap-1.5">${ICONS.download} Export</button>
-              <button id="btn-import" class="btn-secondary px-2.5 py-1 text-[11px] uppercase flex items-center gap-1.5">${ICONS.upload} Import</button>
+              <button id="btn-export" class="btn-secondary px-3 py-1.5 text-[11px]">${ICONS.download} Export</button>
+              <button id="btn-import" class="btn-secondary px-3 py-1.5 text-[11px]">${ICONS.upload} Import</button>
             </div>
           </div>
         </section>
-
-        <section class="lg:col-span-5 panel p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold tracking-[0.14em] text-[var(--amber)]">Priority Focus</h2>
-            <button data-tab="review" class="mono text-[11px] uppercase text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">Debrief →</button>
-          </div>
-          <div class="cinema-rule"></div>
-          <div class="space-y-2">
-            ${latestRev?.topThree?.length ? latestRev.topThree.slice(0, 3).map((item, i) => `
-              <div class="panel-inset p-3 flex items-start gap-2.5 ${item.done ? 'opacity-55' : ''}">
-                <span class="mono text-[11px] text-[var(--crimson)] mt-0.5">0${i + 1}</span>
-                <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="check ${item.done ? 'on' : ''} mt-0.5">${item.done ? ICONS.check : ''}</button>
-                <span class="text-sm leading-snug ${item.done ? 'line-through text-[var(--text-dim)]' : ''}">${esc(item.text)}</span>
-              </div>
-            `).join('') : `<p class="mono text-xs text-[var(--text-dim)]">Add Top 3 in Review.</p>`}
-          </div>
-        </section>
       </div>
+
+      <!-- IF -> THEN Automatic Discipline Reflexes -->
+      <section class="panel p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.08em] text-[var(--text)]">If → Then Reflex Rules</h2>
+            <p class="mono text-[10.5px] text-[var(--text-dim)] mt-0.5">Pre-decided responses so tired willpower never gets a vote.</p>
+          </div>
+          <button id="btn-add-reflex" class="btn-secondary px-3 py-1.5 text-[11px]">+ Add Rule</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          ${rules.map((c) => `
+            <div class="panel-interactive p-3 flex items-start justify-between gap-2">
+              <div class="space-y-1 text-xs leading-snug">
+                <p class="text-[var(--text-dim)]"><span class="mono text-[var(--crimson)] font-semibold">IF</span> ${esc(c.trigger)}</p>
+                <p class="text-[var(--text)]"><span class="mono text-[var(--amber)] font-semibold">THEN</span> ${esc(c.response)}</p>
+              </div>
+              <button data-del-reflex="${c.id}" class="btn-icon btn-icon-danger p-1 shrink-0" title="Remove rule">${ICONS.x}</button>
+            </div>
+          `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">No reflex rules yet. Add one trigger you struggle with.</p>`}
+        </div>
+      </section>
     </div>
   `;
 }
@@ -1407,6 +1656,258 @@ function svgRadar4(pillars) {
   </svg>`;
 }
 
+// ---------- VIEW: BODY (Surgical Front/Back Holographic Anatomy) ----------
+function computeLiveBioMetrics() {
+  const days = rollingDays(7);
+  const todayKey = isoDate(new Date());
+  const gym = state.habits.find((h) => /gym|strength|train|workout/i.test(`${h.id} ${h.name}`));
+  const read = state.habits.find((h) => /read/i.test(`${h.id} ${h.name}`));
+  const water = state.habits.find((h) => /water|hydrat/i.test(`${h.id} ${h.name}`));
+  const sleep = state.habits.find((h) => /sleep|recover/i.test(`${h.id} ${h.name}`));
+  const runGoal = state.goals.find((g) => g.kind === 'running' || /run|marathon/i.test(g.title));
+  const bookGoal = state.goals.find((g) => g.kind === 'books' || /book|read/i.test(g.title));
+
+  const hitCount = (h) => (h ? days.filter((d) => isHabitDone(h, d.key)).length : 0);
+  const weekRatio = (h) => (h ? hitCount(h) / days.length : 0);
+  const clamp01 = (v) => Math.max(0.05, Math.min(1, v));
+
+  const gymHits = hitCount(gym);
+  const strength = clamp01(weekRatio(gym) * 0.78 + (gym ? Math.min(1, streaks(gym).current / 14) : 0) * 0.22);
+
+  const runPct = runGoal ? Math.min(1, Number(runGoal.current || 0) / Math.max(1, Number(runGoal.target || 1))) : 0;
+  const cardio = clamp01(runPct * 0.72 + weekRatio(water) * 0.28);
+
+  const bookPct = bookGoal ? Math.min(1, Number(bookGoal.current || 0) / Math.max(1, Number(bookGoal.target || 1))) : 0;
+  const focusPct = Math.min(1, Number(state.meta?.totalFocusMinutes || 0) / 600);
+  const mind = clamp01(bookPct * 0.45 + weekRatio(read) * 0.35 + focusPct * 0.20);
+
+  const recovery = clamp01(weekRatio(sleep) * 0.58 + weekRatio(water) * 0.42);
+  const st = computeStats();
+
+  return {
+    strength, cardio, mind, recovery, overall: st.overall,
+    gym, read, water, sleep, runGoal, bookGoal,
+    gymDays: gymHits,
+    gymStreakDays: gym ? streaks(gym).current : 0,
+    readDays: hitCount(read),
+    readPagesToday: read ? Number((read.logs || {})[todayKey] || 0) : 0,
+    waterToday: water ? Number((water.logs || {})[todayKey] || 0) : 0,
+    sleepToday: sleep ? Number((sleep.logs || {})[todayKey] || 0) : 0,
+    sleepDays: hitCount(sleep),
+    waterDays: hitCount(water),
+    runKm: runGoal ? Number(runGoal.current || 0) : 0,
+    runTarget: runGoal ? Number(runGoal.target || 320) : 320,
+    booksDone: bookGoal ? Number(bookGoal.current || 0) : 0,
+    booksTarget: bookGoal ? Number(bookGoal.target || 12) : 12,
+    focusMins: Number(state.meta?.totalFocusMinutes || 0)
+  };
+}
+
+function renderPhysiqueDossier(live) {
+  const sel = anatomyZone || 'upper';
+  const mindPct = Math.round(live.mind * 100);
+  const strPct = Math.round(live.strength * 100);
+  const recPct = Math.round(live.recovery * 100);
+  const endPct = Math.round(live.cardio * 100);
+
+  const recentRuns = (live.runGoal?.runLogs || []).reduce((s, r) => s + Number(r.distance || 0), 0);
+  const projectedRun30d = Math.min(live.runTarget, Number((live.runKm + (recentRuns / 2) * 4).toFixed(1)));
+  const projectedBooks30d = Math.min(live.booksTarget, live.booksDone + (live.readDays >= 4 ? 1 : 0));
+
+  const zones = {
+    mind: {
+      title: 'Mind & Reading',
+      accent: 'var(--platinum)',
+      pct: mindPct,
+      effect: 'Every reading session and finished book expands the active neural network across the head and spine.',
+      stats: [
+        ['Books Finished', `${live.booksDone} / ${live.booksTarget}`],
+        ['Read Last 7d', `${live.readDays} of 7 days`],
+        ['Pages Today', `${live.readPagesToday} ${live.read?.unit || 'pages'}`],
+        ['30d Projection', `${projectedBooks30d} / ${live.booksTarget} books`]
+      ],
+      ctaId: 'bio-act-read',
+      ctaLabel: '+10 Pages',
+      gotoTab: 'goals'
+    },
+    upper: {
+      title: 'Strength & Upper Body',
+      accent: 'var(--amber)',
+      pct: strPct,
+      effect: 'Consistent strength workouts build brightness and fiber intensity across shoulders, chest, arms, and back.',
+      stats: [
+        ['Last 7 Days', `${live.gymDays} of 7 sessions`],
+        ['Current Streak', live.gymStreakDays > 0 ? `${live.gymStreakDays} days` : 'Starts today'],
+        ['Today Status', live.gym && isHabitDone(live.gym, isoDate(new Date())) ? 'Logged' : 'Open'],
+        ['Focus Target', 'Strength & V-taper']
+      ],
+      ctaId: 'bio-act-gym',
+      ctaLabel: 'Log Gym',
+      gotoTab: 'habits'
+    },
+    core: {
+      title: 'Recovery & Vitals',
+      accent: recPct < 45 ? 'var(--crimson)' : 'var(--amber)',
+      pct: recPct,
+      effect: 'Sleep and water stabilize your heart pulse, core resilience, and daily recovery readiness.',
+      stats: [
+        ['Sleep Today', `${live.sleepToday} / ${live.sleep?.target || 7.5} hrs`],
+        ['Water Today', `${live.waterToday} / ${live.water?.target || 3} L`],
+        ['Sleep Last 7d', `${live.sleepDays} of 7 nights`],
+        ['Water Last 7d', `${live.waterDays} of 7 days`]
+      ],
+      ctaId: 'bio-act-water',
+      ctaLabel: '+0.5 L Water',
+      gotoTab: 'habits'
+    },
+    legs: {
+      title: 'Endurance & Legs',
+      accent: 'var(--amber)',
+      pct: endPct,
+      effect: 'Every logged run powers up quads, calves, and lower-body arterial flow toward your half marathon.',
+      stats: [
+        ['Distance Logged', `${live.runKm} / ${live.runTarget} km`],
+        ['Goal Progress', `${Math.round((live.runKm / Math.max(1, live.runTarget)) * 100)}%`],
+        ['Remaining', `${Math.max(0, live.runTarget - live.runKm).toFixed(1)} km`],
+        ['30d Pace Forecast', `${projectedRun30d} km`]
+      ],
+      ctaId: 'bio-act-run',
+      ctaLabel: '+3 km Run',
+      gotoTab: 'goals'
+    }
+  };
+
+  const z = zones[sel] || zones.upper;
+  const rows = [
+    { key: 'mind', label: 'Mind', sub: `${live.booksDone}/${live.booksTarget} books · ${live.readDays}d read`, pct: mindPct, cls: 'active-platinum', col: 'var(--platinum)' },
+    { key: 'upper', label: 'Strength', sub: `${live.gymDays} of 7 days gym`, pct: strPct, cls: 'active-amber', col: 'var(--amber)' },
+    { key: 'core', label: 'Recovery', sub: `${live.sleepToday}h sleep · ${live.waterToday}L water`, pct: recPct, cls: recPct < 45 ? 'active-crimson' : 'active-amber', col: recPct < 45 ? 'var(--crimson)' : 'var(--amber)' },
+    { key: 'legs', label: 'Endurance', sub: `${live.runKm} / ${live.runTarget} km logged`, pct: endPct, cls: 'active-amber', col: 'var(--amber)' }
+  ];
+
+  return `
+    <section class="panel p-4 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Live Progress</p>
+          <h3 class="display text-sm font-bold uppercase text-[var(--text)]">Body Systems</h3>
+        </div>
+        <span class="mono text-xs text-[var(--amber)] font-semibold">${live.overall}% overall</span>
+      </div>
+      <div class="space-y-0.5">
+        ${rows.map((r) => `
+          <button data-bio-zone="${r.key}" class="bio-zone-row w-full text-left px-3 py-2 flex items-center justify-between gap-3 ${sel === r.key ? r.cls : ''}">
+            <div class="min-w-0">
+              <div class="display text-xs font-bold uppercase tracking-[0.06em] text-[var(--text)]">${r.label}</div>
+              <div class="mono text-[10px] text-[var(--text-dim)]">${esc(r.sub)}</div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <div class="w-16 h-1.5 rounded-full bg-[var(--card-soft)] overflow-hidden">
+                <div class="h-full rounded-full transition-all duration-300" style="width:${r.pct}%;background:${r.col};"></div>
+              </div>
+              <span class="mono text-xs font-semibold w-9 text-right" style="color:${r.col};">${r.pct}%</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+    </section>
+
+    <section class="panel p-4 space-y-3" style="border-top: 2px solid ${z.accent};">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <p class="mono text-[10px] uppercase tracking-wider" style="color:${z.accent};">Selected System</p>
+          <h3 class="display text-base font-bold text-[var(--text)] mt-0.5">${z.title}</h3>
+        </div>
+        <span class="display text-2xl font-bold leading-none" style="color:${z.accent};">${z.pct}%</span>
+      </div>
+      <p class="text-xs text-[var(--text-sec)] leading-relaxed">${z.effect}</p>
+      <div class="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 border-t border-[var(--line-soft)]">
+        ${z.stats.map(([k, v]) => `
+          <div>
+            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">${k}</p>
+            <p class="display text-sm font-bold text-[var(--text)] mt-0.5">${esc(v)}</p>
+          </div>
+        `).join('')}
+      </div>
+      <div class="flex items-center gap-2 pt-1">
+        <button id="${z.ctaId}" class="btn-primary px-4 py-2 flex-1">${z.ctaLabel}</button>
+        <button data-tab="${z.gotoTab}" class="btn-secondary px-4 py-2">Details →</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderPhysique() {
+  const live = computeLiveBioMetrics();
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p class="mono text-[11px] text-[var(--text-dim)]">Click any muscle group or callout to inspect progress and log work</p>
+          <h1 class="display text-2xl font-bold text-[var(--text)] mt-0.5">Body & Mind Progress</h1>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="mode-bar">
+            ${[['front', 'Front'], ['back', 'Back']].map(([v, l]) => `
+              <button data-anat-view="${v}" class="btn-mode ${anatomyView === v ? 'active' : ''}">${l}</button>
+            `).join('')}
+          </div>
+          <div class="mode-bar">
+            ${[['all', 'All'], ['muscle', 'Muscle'], ['neural', 'Mind'], ['cardio', 'Cardio']].map(([m, l]) => `
+              <button data-anat-layer="${m}" class="btn-mode ${anatomyLayer === m ? 'active' : ''}">${l}</button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <section class="xl:col-span-7 anatomy-chamber reticle-corners p-4 flex items-center justify-start sm:pl-4 min-h-[500px]">
+          <div class="w-full max-w-[390px]">
+            ${renderAnatomySvg({ stats: live, layer: anatomyLayer, view: anatomyView, selectedZone: anatomyZone })}
+          </div>
+          <span class="hidden sm:block absolute bottom-3 right-4 mono text-[10px] uppercase tracking-[0.22em] text-[rgba(244,196,48,0.65)] pointer-events-none">Wayne Biomed</span>
+        </section>
+        <div id="bio-dossier" class="xl:col-span-5 space-y-4">
+          ${renderPhysiqueDossier(live)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// Unified Tasks Hub (Tasks | Calendar)
+function renderTasksHub() {
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="display text-2xl font-bold text-[var(--text)]">Tasks</h1>
+        <div class="mode-bar">
+          <button data-tasks-mode="tasks" class="btn-mode ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
+          <button data-tasks-mode="calendar" class="btn-mode ${tasksMode === 'calendar' ? 'active' : ''}">Calendar</button>
+        </div>
+      </div>
+      ${tasksMode === 'calendar' ? renderCalendar() : renderToday()}
+    </div>
+  `;
+}
+
+// Unified Progress Hub (Habits | Goals | Weekly Review)
+function renderProgressHub() {
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="display text-2xl font-bold text-[var(--text)]">Progress</h1>
+        <div class="mode-bar">
+          <button data-progress-mode="habits" class="btn-mode ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
+          <button data-progress-mode="goals" class="btn-mode ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
+          <button data-progress-mode="review" class="btn-mode ${progressMode === 'review' ? 'active' : ''}">Weekly Review</button>
+        </div>
+      </div>
+      ${progressMode === 'goals' ? renderGoals() : progressMode === 'review' ? renderReview() : renderHabits()}
+    </div>
+  `;
+}
+
 function renderTraining() {
   const doc = computeDoctrine();
   const todayKey = isoDate(new Date());
@@ -1524,21 +2025,27 @@ function renderTraining() {
 // ---------- Command Palette (Ctrl+K) ----------
 function getCommands() {
   return [
-    { group: 'Go', label: 'Overview', action: () => { activeTab = 'overview'; render(); } },
-    { group: 'Go', label: 'Training Doctrine (The Crucible)', action: () => { activeTab = 'training'; render(); } },
-    { group: 'Action', label: 'Open Nightly Shutdown Audit', action: () => openNightlyAuditModal() },
-    { group: 'Go', label: 'Today (list & Kanban board)', action: () => { activeTab = 'today'; render(); } },
-    { group: 'Go', label: 'Calendar', action: () => { activeTab = 'calendar'; render(); } },
-    { group: 'Go', label: 'Habits', action: () => { activeTab = 'habits'; render(); } },
-    { group: 'Go', label: '2027 Goals (runs & books)', action: () => { activeTab = 'goals'; render(); } },
-    { group: 'Go', label: 'Weekly Review', action: () => { activeTab = 'review'; render(); } },
-    { group: 'Go', label: 'Groceries', action: () => { activeTab = 'groceries'; render(); } },
-    { group: 'Action', label: 'New task', action: () => { activeTab = 'today'; render(); openTodoModal(); } },
+    { group: 'Go', label: 'Command Center', action: () => { activeTab = 'overview'; render(); } },
+    { group: 'Go', label: 'Body & Mind Progress', action: () => { activeTab = 'physique'; render(); } },
+    { group: 'Go', label: 'Tasks (List & Board)', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); } },
+    { group: 'Go', label: 'Calendar', action: () => { activeTab = 'tasks'; tasksMode = 'calendar'; render(); } },
+    { group: 'Go', label: 'Habits', action: () => { activeTab = 'progress'; progressMode = 'habits'; render(); } },
+    { group: 'Go', label: 'Goals (Runs & Books)', action: () => { activeTab = 'progress'; progressMode = 'goals'; render(); } },
+    { group: 'Go', label: 'Weekly Review', action: () => { activeTab = 'progress'; progressMode = 'review'; render(); } },
+    { group: 'Go', label: 'Shopping List', action: () => { activeTab = 'groceries'; render(); } },
+    { group: 'Action', label: 'Toggle Night Watch (Red-Light Stealth Mode)', action: () => toggleNightWatch() },
+    { group: 'Action', label: 'Replay Batcomputer Boot Intro', action: () => playBootIntro(true) },
+    { group: 'Action', label: 'Nightly Review', action: () => openNightlyAuditModal() },
+    { group: 'Action', label: 'New task', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); openTodoModal(); } },
     { group: 'Action', label: 'Start 25m focus timer', action: () => startFocus() },
     { group: 'Action', label: 'Undo last change (Ctrl+Z)', action: () => performUndo() },
-    { group: 'Action', label: 'Toggle theme', action: () => toggleTheme() },
+    { group: 'Action', label: 'Switch theme', action: () => toggleTheme() },
     { group: 'Action', label: 'Export JSON backup', action: () => exportBackup() },
-    ...state.habits.map((h) => ({ group: 'Log', label: `${h.name} (+${h.step || 1} ${h.unit})`, action: () => stepHabit(h.id, h.step || 1) }))
+    ...state.habits.map((h) => {
+      const isRead = /read/i.test(h.name);
+      const step = isRead ? 10 : Number(h.step || 1);
+      return { group: 'Log', label: `${h.name} (+${step} ${h.unit})`, action: () => stepHabit(h.id, step) };
+    })
   ];
 }
 function openCmd() { cmdOpen = true; cmdQuery = ''; cmdIndex = 0; renderCmd(); }
@@ -1837,15 +2344,21 @@ function bindTodoListEvents() {
 }
 
 function render() {
+  // Normalize deep links into clean 5-tab hubs
+  if (activeTab === 'today') { activeTab = 'tasks'; tasksMode = 'tasks'; }
+  else if (activeTab === 'calendar') { activeTab = 'tasks'; tasksMode = 'calendar'; }
+  else if (activeTab === 'habits') { activeTab = 'progress'; progressMode = 'habits'; }
+  else if (activeTab === 'goals') { activeTab = 'progress'; progressMode = 'goals'; }
+  else if (activeTab === 'review') { activeTab = 'progress'; progressMode = 'review'; }
+
+  const scrollY = window.scrollY;
   const views = {
     overview: renderOverview,
-    training: renderTraining,
-    today: renderToday,
-    calendar: renderCalendar,
-    habits: renderHabits,
-    goals: renderGoals,
-    review: renderReview,
-    groceries: renderGroceries
+    physique: renderPhysique,
+    tasks: renderTasksHub,
+    progress: renderProgressHub,
+    groceries: renderGroceries,
+    training: renderTraining
   };
   document.getElementById('app').innerHTML = `<div class="shell">${renderHeader()}<main class="main-stage">${(views[activeTab] || renderOverview)()}</main></div>`;
   bindEvents();
@@ -1854,6 +2367,39 @@ function render() {
   } else {
     holo.unmount();
   }
+  requestAnimationFrame(() => window.scrollTo(0, scrollY));
+}
+
+function bindPhysiqueDossierEvents() {
+  document.querySelectorAll('[data-bio-zone]').forEach((b) => {
+    b.onclick = () => {
+      anatomyZone = b.dataset.bioZone;
+      render();
+    };
+  });
+  const live = computeLiveBioMetrics();
+  document.getElementById('bio-act-gym')?.addEventListener('click', () => {
+    if (live.gym) stepHabit(live.gym.id, live.gym.step || 1);
+    else toast('Add a Gym habit first');
+  });
+  document.getElementById('bio-act-read')?.addEventListener('click', () => {
+    if (live.read) stepHabit(live.read.id, 10);
+    else toast('Add a Reading habit first');
+  });
+  document.getElementById('bio-act-water')?.addEventListener('click', () => {
+    if (live.water) stepHabit(live.water.id, 0.5);
+    else toast('Add a Water habit first');
+  });
+  document.getElementById('bio-act-run')?.addEventListener('click', async () => {
+    if (!live.runGoal) { toast('Add a Running goal first'); return; }
+    const g = live.runGoal;
+    g.runLogs = g.runLogs || [];
+    g.runLogs.push({ id: uid('run'), date: isoDate(new Date()), distance: 3.0, durationMin: 17, note: 'Logged from Body view' });
+    g.current = Number((Number(g.current || 0) + 3).toFixed(1));
+    render();
+    await sync.send('PATCH', `/api/goals/${g.id}`, { current: g.current, runLogs: g.runLogs }, state);
+    toast('+3.0 km logged', { tone: 'ok' });
+  });
 }
 
 function bindEvents() {
@@ -1862,6 +2408,11 @@ function bindEvents() {
   document.getElementById('btn-cmd')?.addEventListener('click', openCmd);
   document.getElementById('btn-cmd-m')?.addEventListener('click', openCmd);
   document.getElementById('btn-undo')?.addEventListener('click', performUndo);
+  document.getElementById('btn-rain')?.addEventListener('click', () => {
+    const on = caveAudio.toggle();
+    toast(on ? 'Batcave rain ambience on' : 'Batcave rain ambience off');
+    render();
+  });
   document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
   document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
   document.getElementById('btn-rail-toggle')?.addEventListener('click', () => {
@@ -1869,7 +2420,7 @@ function bindEvents() {
     localStorage.setItem('batcomputer_rail_collapsed', railCollapsed ? '1' : '0');
     render();
   });
-  document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { holoFullscreen = false; activeTab = b.dataset.tab; render(); }; });
+  document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { caveAudio.tick(); holoFullscreen = false; activeTab = b.dataset.tab; render(); }; });
 
   // Heatmap tooltip
   const tip = document.getElementById('tip');
@@ -1879,6 +2430,23 @@ function bindEvents() {
   });
 
   bindTodoListEvents();
+
+  document.querySelectorAll('[data-tasks-mode]').forEach((b) => {
+    b.onclick = () => { tasksMode = b.dataset.tasksMode; render(); };
+  });
+  document.querySelectorAll('[data-progress-mode]').forEach((b) => {
+    b.onclick = () => { progressMode = b.dataset.progressMode; render(); };
+  });
+
+  if (activeTab === 'physique') {
+    document.querySelectorAll('[data-anat-layer]').forEach((b) => {
+      b.onclick = () => { anatomyLayer = b.dataset.anatLayer; render(); };
+    });
+    document.querySelectorAll('[data-anat-view]').forEach((b) => {
+      b.onclick = () => { anatomyView = b.dataset.anatView; render(); };
+    });
+    bindPhysiqueDossierEvents();
+  }
 
   if (activeTab === 'training') {
     document.getElementById('btn-begin-drill')?.addEventListener('click', () => {
@@ -1938,7 +2506,41 @@ function bindEvents() {
     document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
+    document.getElementById('btn-watch')?.addEventListener('click', toggleNightWatch);
     document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
+    document.getElementById('btn-pact')?.addEventListener('click', openPactModal);
+    document.getElementById('btn-floor-mode')?.addEventListener('click', toggleFloorMode);
+    document.querySelectorAll('[data-floor-habit]').forEach((b) => { b.onclick = () => applyHabitFloor(b.dataset.floorHabit); });
+    document.getElementById('btn-add-reflex')?.addEventListener('click', () => {
+      openModal({
+        title: 'New If → Then Reflex',
+        submitLabel: 'Add Rule',
+        bodyHtml: `
+          <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">IF (trigger / obstacle)
+            <input name="trigger" required placeholder="e.g. I feel too tired for the gym at 6pm" class="field w-full px-3 py-2 text-sm mt-1" />
+          </label>
+          <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">THEN (automatic response)
+            <input name="response" required placeholder="e.g. Change clothes and do 10 minutes of push-ups & mobility." class="field w-full px-3 py-2 text-sm mt-1" />
+          </label>
+        `,
+        onSubmit: async (fd) => {
+          const list = [...(state.meta?.contingencies || [])];
+          list.push({ id: uid('if'), trigger: String(fd.get('trigger') || '').trim(), response: String(fd.get('response') || '').trim() });
+          state.meta = { ...(state.meta || {}), contingencies: list };
+          render();
+          await sync.send('PATCH', '/api/meta', { contingencies: list }, state);
+          toast('Reflex rule saved', { tone: 'ok' });
+        }
+      });
+    });
+    document.querySelectorAll('[data-del-reflex]').forEach((b) => {
+      b.onclick = async () => {
+        const list = (state.meta?.contingencies || []).filter((x) => x.id !== b.dataset.delReflex);
+        state.meta = { ...(state.meta || {}), contingencies: list };
+        render();
+        await sync.send('PATCH', '/api/meta', { contingencies: list }, state);
+      };
+    });
     document.getElementById('q-prev')?.addEventListener('click', () => { quoteOffset -= 1; render(); });
     document.getElementById('q-next')?.addEventListener('click', () => { quoteOffset += 1; render(); });
     document.querySelectorAll('[data-lock-nn]').forEach((b) => { b.onclick = () => setNonNegotiable(b.dataset.lockNn); });
@@ -1964,7 +2566,7 @@ function bindEvents() {
     });
   }
 
-  if (activeTab === 'today') {
+  if (activeTab === 'tasks' && tasksMode === 'tasks') {
     document.getElementById('btn-new-todo')?.addEventListener('click', () => openTodoModal());
     document.querySelectorAll('[data-todo-view]').forEach((b) => { b.onclick = () => { todoView = b.dataset.todoView; render(); }; });
     document.querySelectorAll('[data-todo-filter]').forEach((b) => { b.onclick = () => { todoFilter = b.dataset.todoFilter; render(); }; });
@@ -1997,7 +2599,7 @@ function bindEvents() {
     }
   }
 
-  if (activeTab === 'calendar') {
+  if (activeTab === 'tasks' && tasksMode === 'calendar') {
     document.getElementById('cal-prev')?.addEventListener('click', () => { calMonthOffset -= 1; render(); });
     document.getElementById('cal-next')?.addEventListener('click', () => { calMonthOffset += 1; render(); });
     document.getElementById('cal-today')?.addEventListener('click', () => { calMonthOffset = 0; selectedCalDate = isoDate(new Date()); render(); });
@@ -2014,7 +2616,7 @@ function bindEvents() {
     });
   }
 
-  if (activeTab === 'habits') {
+  if (activeTab === 'progress' && progressMode === 'habits') {
     document.getElementById('hab-prev')?.addEventListener('click', () => { habitWeekOffset -= 1; render(); });
     document.getElementById('hab-next')?.addEventListener('click', () => { habitWeekOffset += 1; render(); });
     document.getElementById('hab-today')?.addEventListener('click', () => { habitWeekOffset = 0; render(); });
@@ -2044,7 +2646,7 @@ function bindEvents() {
     });
   }
 
-  if (activeTab === 'goals') {
+  if (activeTab === 'progress' && progressMode === 'goals') {
     document.getElementById('btn-new-goal')?.addEventListener('click', () => openGoalModal());
     document.querySelectorAll('[data-edit-goal]').forEach((b) => { b.onclick = () => { const g = state.goals.find((x) => x.id === b.dataset.editGoal); if (g) openGoalModal(g); }; });
     document.querySelectorAll('[data-del-goal]').forEach((b) => {
@@ -2142,7 +2744,7 @@ function bindEvents() {
     });
   }
 
-  if (activeTab === 'review') {
+  if (activeTab === 'progress' && progressMode === 'review') {
     document.getElementById('btn-new-review')?.addEventListener('click', () => openReviewModal());
     document.querySelectorAll('[data-sel-review]').forEach((b) => { b.onclick = () => { selectedReviewId = b.dataset.selReview; render(); }; });
     const active = state.reviews.find((r) => r.id === selectedReviewId);
@@ -2263,4 +2865,5 @@ function bindEvents() {
   if (state.reviews?.length) selectedReviewId = state.reviews[0].id;
   render();
   renderFocus();
+  playBootIntro(false);
 })();

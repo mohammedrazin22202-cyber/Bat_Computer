@@ -412,6 +412,33 @@ app.patch('/api/meta', async (req, res) => {
           response: str(c?.response, 220)
         })).filter((c) => c.trigger.length > 0 && c.response.length > 0)
       : undefined,
+    floorModeDate: req.body.floorModeDate !== undefined ? str(req.body.floorModeDate, 16) : undefined,
+    dailyPacts: req.body.dailyPacts && typeof req.body.dailyPacts === 'object' && !Array.isArray(req.body.dailyPacts)
+      ? Object.fromEntries(
+          Object.entries(req.body.dailyPacts)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object')
+            .slice(-120)
+            .map(([k, v]) => [k, {
+              taskId: str(v.taskId, 64),
+              taskTitle: str(v.taskTitle, 200),
+              deadline: str(v.deadline, 20),
+              fallback: str(v.fallback, 240),
+              committedAt: str(v.committedAt, 40)
+            }])
+        )
+      : undefined,
+    disciplineLog: req.body.disciplineLog && typeof req.body.disciplineLog === 'object' && !Array.isArray(req.body.disciplineLog)
+      ? Object.fromEntries(
+          Object.entries(req.body.disciplineLog)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object')
+            .slice(-180)
+            .map(([k, v]) => [k, {
+              verdict: ['kept', 'floor', 'broken'].includes(v.verdict) ? v.verdict : 'kept',
+              reason: str(v.reason, 240),
+              savedAt: str(v.savedAt, 40)
+            }])
+        )
+      : undefined,
     updatedAt: new Date().toISOString()
   });
   try {
