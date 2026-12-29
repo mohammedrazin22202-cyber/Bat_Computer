@@ -9,24 +9,79 @@ import { renderAnatomySvg } from './anatomy.js';
 import { CaveAudio } from './rain.js';
 import { buildSeedData } from './seed.js';
 import { getHourlyQuote } from './quotes.js';
+import { parseBrainDump, layoutOverlapLanes, inferCategory } from './parser.js';
+import { computeCorrelations, computeWeeklyDigest, fetchAiCoachDigest, getStoredAiKey, setStoredAiKey } from './insights-engine.js';
+import { renderFinanceView } from './finance.js';
+import { renderArchiveView, openMorningBriefing, openEveningDebrief, openOverdueTriage } from './rituals.js';
+import { createShortcutHandler } from './shortcuts.js';
+
+const ACCENT_KEY = 'batcomputer_accent';
+const DEFAULT_SCHED_TEMPLATES = [
+  { id: 'tpl-deep', name: 'Weekday Deep Work', blocks: [{ title: 'Deep Work Sprint', startMin: 540, durationMins: 120, category: 'Deep Work' }, { title: 'Admin & Email', startMin: 720, durationMins: 45, category: 'Admin' }, { title: 'Gym / Strength', startMin: 1080, durationMins: 60, category: 'Health' }, { title: 'Reading Wind-Down', startMin: 1290, durationMins: 30, category: 'Reading' }] },
+  { id: 'tpl-weekend', name: 'Weekend Reset', blocks: [{ title: 'Long Run', startMin: 480, durationMins: 75, category: 'Health' }, { title: 'Weekly Review & Plan', startMin: 660, durationMins: 45, category: 'Deep Work' }, { title: 'Reading Block', startMin: 900, durationMins: 60, category: 'Reading' }] },
+  { id: 'tpl-race', name: 'Race Prep Day', blocks: [{ title: 'Mobility & Warmup', startMin: 420, durationMins: 30, category: 'Health' }, { title: 'Tempo / Intervals', startMin: 465, durationMins: 75, category: 'Health' }, { title: 'Recovery & Hydration', startMin: 1260, durationMins: 30, category: 'Health' }] },
+  { id: 'tpl-low', name: 'Low-Energy Recovery', blocks: [{ title: 'One Anchor Task (Floor)', startMin: 600, durationMins: 45, category: 'Deep Work' }, { title: '20m Walk Outside', startMin: 960, durationMins: 30, category: 'Health' }, { title: 'Early Sleep Prep', startMin: 1320, durationMins: 30, category: 'Reading' }] }
+];
+
+let aiDigestText = '';
+let aiDigestBusy = false;
+
+function applyAccent(preset) {
+  const valid = ['gold', 'cyan', 'crimson', 'silver'].includes(preset) ? preset : 'gold';
+  document.documentElement.setAttribute('data-accent', valid);
+  try { localStorage.setItem(ACCENT_KEY, valid); } catch (_) {}
+}
+applyAccent(localStorage.getItem(ACCENT_KEY) || 'gold');
 
 let quoteOffset = 0;
 let lastQuoteHour = Math.floor(Date.now() / 3_600_000);
+let lastDateKey = isoDate(new Date());
 setInterval(() => {
+  const curDateKey = isoDate(new Date());
+  if (curDateKey !== lastDateKey) {
+    lastDateKey = curDateKey;
+    recordDailyLogin();
+    render();
+    toast('New day started — check-in logged.', { tone: 'ok' });
+    return;
+  }
+  // Opt-in browser reminder notifications (20:00 streak check & 22:30 wind-down)
+  if (state.meta?.remindersEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const rKey20 = `${curDateKey}-2000`;
+    const rKey2230 = `${curDateKey}-2230`;
+    if (hm === '20:00' && !lastReminderSent[rKey20]) {
+      lastReminderSent[rKey20] = true;
+      const openHabits = state.habits.filter((h) => !isHabitDone(h, curDateKey)).length;
+      if (openHabits > 0) new Notification('Batcomputer — Evening Check', { body: `${openHabits} daily habit(s) still open before 23:00.` });
+    }
+    if (hm === '22:30' && !lastReminderSent[rKey2230]) {
+      lastReminderSent[rKey2230] = true;
+      new Notification('Batcomputer — Wind Down', { body: '30 minutes to 23:00 cutoff. Seal your Nightly Verdict and rest.' });
+    }
+  }
   const curHour = Math.floor(Date.now() / 3_600_000);
   if (curHour !== lastQuoteHour) {
     lastQuoteHour = curHour;
     quoteOffset = 0;
   }
   const q = getHourlyQuote(quoteOffset);
+  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
   const qt = document.getElementById('hourly-quote-text');
   const qs = document.getElementById('hourly-quote-src');
   const qm = document.getElementById('hourly-quote-meta');
-  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
   if (qt) qt.textContent = `“${q.text}”`;
   if (qs) qs.textContent = `— ${cleanSrc}`;
   if (qm) qm.textContent = `#${q.index}/${q.total} · ${q.minsLeft}m`;
 }, 60_000);
+
+window.addEventListener('beforeunload', (e) => {
+  if (sync.queue && sync.queue.length > 0) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 const WATCH_KEY = 'batcomputer_night_watch';
 let nightWatch = localStorage.getItem(WATCH_KEY) === '1';
@@ -117,8 +172,19 @@ const CMD_KEY = IS_MAC ? '⌘K' : 'Ctrl+K';
 
 const holo = new Holo3D();
 const caveAudio = new CaveAudio();
-let tasksMode = 'tasks'; // 'tasks' | 'calendar'
-let progressMode = 'habits'; // 'habits' | 'goals' | 'review'
+let tasksMode = 'tasks'; // 'tasks' | 'schedule' | 'calendar'
+let progressMode = 'habits'; // 'habits' | 'goals' | 'review' | 'notes' | 'insights' | 'year'
+let scheduleDate = isoDate(new Date());
+let scheduleView = 'week'; // 'day' | 'week'
+let goalsView = 'cards'; // 'cards' | 'map'
+let heatmapYear = new Date().getFullYear() >= 2027 ? new Date().getFullYear() : 2027;
+let lastSortSummary = '';
+let dragBlockInfo = null;
+let dragSchedTodoId = null;
+let noteFilterTag = 'All';
+let noteSearch = '';
+let selectedNoteId = null;
+let lastReminderSent = {};
 let anatomyLayer = 'all'; // 'all' | 'muscle' | 'neural' | 'cardio'
 let anatomyView = 'front'; // 'front' | 'back'
 let anatomyZone = 'upper'; // 'mind' | 'upper' | 'core' | 'legs'
@@ -197,10 +263,22 @@ function getNonNegotiable() {
 }
 
 async function setNonNegotiable(id) {
+  const prevId = state.meta?.nonNegotiableId || '';
+  const todayKey = isoDate(new Date());
+  const pact = (state.meta?.dailyPacts || {})[todayKey];
+  if (pact && pact.taskId && pact.taskId !== id) {
+    const ok = await confirmDialog('Replace pinned focus?', `You signed a Daily Pact for “${pact.taskTitle}”. Switching your primary objective will clear today’s mismatched pact.`);
+    if (!ok) return;
+    delete state.meta.dailyPacts[todayKey];
+  }
   state.meta = { ...(state.meta || {}), nonNegotiableId: id };
+  pushUndo('pin primary objective', async () => {
+    state.meta.nonNegotiableId = prevId;
+    await sync.send('PATCH', '/api/meta', { nonNegotiableId: prevId }, state);
+  });
   render();
-  await sync.send('PATCH', '/api/meta', { nonNegotiableId: id }, state);
-  toast('Locked as tonight’s Non-Negotiable');
+  await sync.send('PATCH', '/api/meta', { nonNegotiableId: id, dailyPacts: state.meta.dailyPacts || {} }, state);
+  toast('Pinned as primary objective', { undoable: true });
 }
 
 function computeVulnerabilities() {
@@ -250,6 +328,129 @@ function computeVulnerabilities() {
   return { issues, verdict, cutoff };
 }
 
+// ---------- EVERYDAY LOGIN / CHECK-IN LEDGER ----------
+function fmtLoginTime(iso) {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function computeLoginStats() {
+  const log = state.meta?.loginLog || {};
+  const keys = Object.keys(log).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = isoDate(base);
+
+  let current = 0;
+  let d = new Date(base);
+  if (!log[isoDate(d)]) d = addDays(d, -1);
+  while (log[isoDate(d)]) { current += 1; d = addDays(d, -1); }
+
+  let best = 0, run = 0, prev = null;
+  for (const k of keys) {
+    const dt = parseIso(k);
+    run = prev && Math.round((dt - prev) / 86400000) === 1 ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = dt;
+  }
+
+  const days30 = [];
+  for (let off = -29; off <= 0; off++) {
+    const dt = addDays(base, off);
+    const dk = isoDate(dt);
+    days30.push({ key: dk, label: formatShortDate(dt), entry: log[dk] || null, isToday: off === 0 });
+  }
+
+  return {
+    log,
+    totalDays: keys.length,
+    current,
+    best,
+    today: log[todayKey] || null,
+    todayKey,
+    days30,
+    recent: [...keys].reverse().slice(0, 14).map((k) => ({ key: k, label: formatShortDate(parseIso(k)), ...log[k] }))
+  };
+}
+
+async function recordDailyLogin() {
+  const nowIso = new Date().toISOString();
+  const dk = isoDate(new Date());
+  state.meta = state.meta || {};
+  const log = { ...(state.meta.loginLog || {}) };
+  if (log[dk]) {
+    log[dk] = { firstAt: log[dk].firstAt || nowIso, lastAt: nowIso, count: Number(log[dk].count || 1) + 1 };
+  } else {
+    log[dk] = { firstAt: nowIso, lastAt: nowIso, count: 1 };
+  }
+  state.meta.loginLog = log;
+  await sync.send('PATCH', '/api/meta', { loginLog: log }, state);
+}
+
+function openLoginLogModal() {
+  const ls = computeLoginStats();
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div id="lg-bg" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" style="background:rgba(0,0,0,0.62);backdrop-filter:blur(5px);">
+    <div class="panel w-full max-w-lg p-5 max-h-[88vh] overflow-y-auto scroll-thin space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-[var(--line)]">
+        <div>
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--amber)]">Attendance Record</p>
+          <h3 class="display text-lg font-bold text-[var(--text)]">Daily Login Log</h3>
+        </div>
+        <button id="lg-x" class="btn-icon" aria-label="Close">${ICONS.x}</button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2.5">
+        <div class="panel-interactive p-3">
+          <p class="mono text-[10px] uppercase text-[var(--text-dim)]">Current Streak</p>
+          <p class="display text-xl font-bold text-[var(--amber)] mt-0.5">${ls.current} ${ls.current === 1 ? 'Day' : 'Days'}</p>
+        </div>
+        <div class="panel-interactive p-3">
+          <p class="mono text-[10px] uppercase text-[var(--text-dim)]">Best Streak</p>
+          <p class="display text-xl font-bold text-[var(--text)] mt-0.5">${ls.best} ${ls.best === 1 ? 'Day' : 'Days'}</p>
+        </div>
+        <div class="panel-interactive p-3">
+          <p class="mono text-[10px] uppercase text-[var(--text-dim)]">Total Days</p>
+          <p class="display text-xl font-bold text-[var(--text)] mt-0.5">${ls.totalDays}</p>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="flex justify-between mono text-[10px] text-[var(--text-dim)]">
+          <span>Last 30 days</span>
+          <span>Gold = Logged in</span>
+        </div>
+        <div class="grid grid-cols-10 gap-1.5">
+          ${ls.days30.map((d) => `
+            <div class="h-6 rounded-[4px] border flex items-center justify-center mono text-[9.5px] ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}"
+              style="background:${d.entry ? 'var(--amber)' : 'var(--card-soft)'};border-color:${d.entry ? 'var(--amber-line)' : 'var(--line-soft)'};color:${d.entry ? 'var(--ink-on-amber)' : 'var(--text-dim)'};"
+              title="${esc(d.entry ? `${d.label}: first ${fmtLoginTime(d.entry.firstAt)}, last ${fmtLoginTime(d.entry.lastAt)} (${d.entry.count}x)` : `${d.label}: no login`)}">
+              ${parseIso(d.key).getDate()}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="space-y-1 pt-2 border-t border-[var(--line-soft)]">
+        <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] mb-1.5">Recent Check-Ins</p>
+        ${ls.recent.length ? ls.recent.map((r) => `
+          <div class="panel-inset px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span class="font-medium text-[var(--text)]">${esc(r.label)} <span class="mono text-[10px] text-[var(--text-dim)]">${esc(r.key)}</span></span>
+            <span class="mono text-[10.5px] text-[var(--text-sec)]">First ${fmtLoginTime(r.firstAt)} · Last ${fmtLoginTime(r.lastAt)} · ${r.count}×</span>
+          </div>
+        `).join('') : `<p class="text-xs text-[var(--text-dim)] py-2">No logins recorded yet.</p>`}
+      </div>
+    </div>
+  </div>`;
+  const close = () => { root.innerHTML = ''; window.removeEventListener('keydown', onK); };
+  const onK = (e) => { if (e.key === 'Escape') close(); };
+  window.addEventListener('keydown', onK);
+  document.getElementById('lg-x').onclick = close;
+  document.getElementById('lg-bg').onclick = (e) => { if (e.target.id === 'lg-bg') close(); };
+}
+
 // ---------- DISCIPLINE & CONSISTENCY ENGINE ----------
 function habitFloor(h) {
   const n = (h.name || '').toLowerCase();
@@ -260,14 +461,27 @@ function habitFloor(h) {
 }
 
 function daySaved(dk) {
+  if ((state.meta?.freezeDates || []).includes(dk)) return 'floor';
   const log = (state.meta?.disciplineLog || {})[dk];
-  if (log?.verdict === 'kept' || log?.verdict === 'floor') return log.verdict;
-  const anyFull = state.habits.some((h) => isHabitDone(h, dk));
-  const anyFloor = state.habits.some((h) => Number((h.logs || {})[dk] || 0) >= habitFloor(h).value);
-  const anyTask = state.todos.some((t) => t.completed && t.dueDate === dk);
-  if (anyFull && (state.habits.filter((h) => isHabitDone(h, dk)).length >= 2 || anyTask)) return 'kept';
-  if (anyFloor || anyFull || anyTask) return 'floor';
+  if (log?.verdict === 'kept' || log?.verdict === 'floor' || log?.verdict === 'broken') return log.verdict;
+  // HONEST MATH: require actual habit progress logged on dk (never reward 0/0/0/0 because of a seeded task!)
+  const activeHabits = state.habits.filter((h) => !h.paused);
+  const fullCount = activeHabits.filter((h) => isHabitDone(h, dk)).length;
+  const floorCount = activeHabits.filter((h) => Number((h.logs || {})[dk] || 0) >= habitFloor(h).value).length;
+  if (fullCount >= Math.min(2, activeHabits.length || 1)) return 'kept';
+  if (floorCount >= 1 || fullCount >= 1) return 'floor';
   return 'broken';
+}
+
+function isRestDay(h, dk) {
+  // Strength / gym allows 2 recovery rest days per week without flagging Never Miss Twice
+  if (!/gym|strength|train|workout/i.test(h.name || '')) return false;
+  const base = parseIso(dk);
+  let hits = 0;
+  for (let off = -6; off <= 0; off++) {
+    if (isHabitDone(h, isoDate(addDays(base, off)))) hits += 1;
+  }
+  return hits >= 5;
 }
 
 function computeDiscipline() {
@@ -301,9 +515,9 @@ function computeDiscipline() {
     ribbon.push({ key: dk, label: formatShortDate(dt), status: daySaved(dk), reason: log?.reason || '', isToday: off === 0 });
   }
 
-  // Never Miss Twice detector: missed yesterday AND still incomplete today
+  // Never Miss Twice detector: missed yesterday (respecting Gym rest days!) AND still incomplete today
   const twiceRisk = state.habits
-    .filter((h) => Number((h.logs || {})[yestKey] || 0) <= 0 && !isHabitDone(h, todayKey))
+    .filter((h) => Number((h.logs || {})[yestKey] || 0) <= 0 && !isHabitDone(h, todayKey) && !isRestDay(h, yestKey))
     .map((h) => ({ habit: h, floor: habitFloor(h) }));
 
   const todayStatus = daySaved(todayKey);
@@ -359,21 +573,127 @@ async function applyHabitFloor(habitId) {
   const dk = isoDate(new Date());
   const fl = habitFloor(h);
   h.logs = h.logs || {};
+  const prev = h.logs[dk];
   h.logs[dk] = Math.max(Number(h.logs[dk] || 0), fl.value);
+  pushUndo(`${h.name} floor`, async () => {
+    if (prev === undefined) delete h.logs[dk]; else h.logs[dk] = prev;
+    await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
+  });
   caveAudio.confirm();
   render();
   await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
-  toast(`${h.name} floor saved (${fl.label}) — chain protected`, { tone: 'ok' });
+  toast(`${h.name} floor saved (${fl.label})`, { tone: 'ok', undoable: true });
 }
 
 async function toggleFloorMode() {
   const dk = isoDate(new Date());
-  const next = state.meta?.floorModeDate === dk ? '' : dk;
+  const prev = state.meta?.floorModeDate || '';
+  const next = prev === dk ? '' : dk;
   state.meta = { ...(state.meta || {}), floorModeDate: next };
+  pushUndo('Floor Mode toggle', async () => {
+    state.meta.floorModeDate = prev;
+    await sync.send('PATCH', '/api/meta', { floorModeDate: prev }, state);
+  });
   caveAudio.tick();
   render();
   await sync.send('PATCH', '/api/meta', { floorModeDate: next }, state);
-  toast(next ? 'Floor Mode on — save the chain with minimums' : 'Full targets restored');
+  toast(next ? 'Floor Mode on — save your chain' : 'Full targets restored', { undoable: true });
+}
+
+function openDayBackfillModal(dk) {
+  const log = (state.meta?.disciplineLog || {})[dk] || {};
+  const verdict = daySaved(dk);
+  openModal({
+    title: `Log Day — ${dk}`,
+    submitLabel: 'Save Day',
+    maxWidth: 'max-w-md',
+    bodyHtml: `
+      <div class="flex items-center justify-between panel-interactive px-3.5 py-2.5">
+        <span class="text-xs text-[var(--text-sec)]">Computed status</span>
+        <span class="chip" style="color:${verdict === 'kept' ? 'var(--ok)' : verdict === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${verdict === 'kept' ? 'var(--ok)' : verdict === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${verdict.toUpperCase()}</span>
+      </div>
+      <div class="space-y-2">
+        ${state.habits.map((h) => `
+          <label class="flex items-center justify-between gap-3 text-xs text-[var(--text-sec)]">
+            <span>${esc(h.name)} <span class="text-[var(--text-dim)]">(target ${h.target} ${esc(h.unit)})</span></span>
+            <input name="h_${esc(h.id)}" type="number" step="0.5" min="0" value="${Number((h.logs || {})[dk] || 0)}" class="field w-24 px-2.5 py-1.5 text-xs mono text-right" />
+          </label>
+        `).join('')}
+      </div>
+      <label class="block text-xs text-[var(--text-dim)]">Note / reason
+        <input name="reason" value="${esc(log.reason || '')}" placeholder="Optional context for this day" class="field w-full px-3 py-2 text-xs mt-1" />
+      </label>
+    `,
+    onSubmit: async (fd) => {
+      for (const h of state.habits) {
+        const val = Number(fd.get(`h_${h.id}`) || 0);
+        h.logs = h.logs || {};
+        if (val > 0) h.logs[dk] = val; else delete h.logs[dk];
+        await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
+      }
+      const reason = String(fd.get('reason') || '').trim();
+      const dLog = { ...(state.meta?.disciplineLog || {}) };
+      if (reason || dLog[dk]) {
+        dLog[dk] = { verdict: daySaved(dk), reason, savedAt: new Date().toISOString() };
+        state.meta = { ...(state.meta || {}), disciplineLog: dLog };
+        await sync.send('PATCH', '/api/meta', { disciplineLog: dLog }, state);
+      }
+      render();
+      toast(`Updated ${dk}`, { tone: 'ok' });
+    }
+  });
+}
+
+function confirmDialog(title, message, confirmLabel = 'Confirm') {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    root.innerHTML = `<div id="cf-bg" class="fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(0,0,0,0.62);backdrop-filter:blur(4px);">
+      <div class="panel w-full max-w-sm p-5 space-y-4">
+        <h3 class="display text-base font-bold text-[var(--text)]">${esc(title)}</h3>
+        <p class="text-sm text-[var(--text-sec)] leading-relaxed">${esc(message)}</p>
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
+          <button id="cf-no" class="btn-secondary px-3.5 py-2 text-xs">Cancel</button>
+          <button id="cf-yes" class="btn-danger px-3.5 py-2 text-xs">${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    </div>`;
+    const finish = (val) => { root.innerHTML = ''; window.removeEventListener('keydown', onK); resolve(val); };
+    const onK = (e) => { if (e.key === 'Escape') finish(false); };
+    window.addEventListener('keydown', onK);
+    document.getElementById('cf-no').onclick = () => finish(false);
+    document.getElementById('cf-yes').onclick = () => finish(true);
+    document.getElementById('cf-bg').onclick = (e) => { if (e.target.id === 'cf-bg') finish(false); };
+  });
+}
+
+async function startFreshData() {
+  const ok = await confirmDialog('Start fresh?', 'This resets all sample tasks, habit logs, goals progress, reviews, and groceries back to zero so you can track your real 2027.', 'Reset Everything');
+  if (!ok) return;
+  const freshHabits = [
+    { id: 'habit-gym', name: 'Gym', subtitle: 'Strength & conditioning', icon: 'dumbbell', target: 1, unit: 'session', step: 1, color: '#f4c430', logs: {} },
+    { id: 'habit-reading', name: 'Reading', subtitle: 'Daily reading', icon: 'book', target: 30, unit: 'pages', step: 10, color: '#9ec5fe', logs: {} },
+    { id: 'habit-water', name: 'Water', subtitle: 'Hydration target', icon: 'droplet', target: 3, unit: 'L', step: 0.5, color: '#34d399', logs: {} },
+    { id: 'habit-sleep', name: 'Sleep', subtitle: 'Overnight recovery', icon: 'moon', target: 7.5, unit: 'hrs', step: 0.5, color: '#a3a8b8', logs: {} }
+  ];
+  const freshGoals = [
+    { id: 'goal-half-marathon', title: 'Run a Half Marathon', kind: 'running', category: 'Fitness', current: 0, target: 320, unit: 'km', deadline: '2027-05-16', status: 'on_track', notes: '', milestones: [], runLogs: [] },
+    { id: 'goal-read-12-books', title: 'Read 12 Books', kind: 'books', category: 'Mind', current: 0, target: 12, unit: 'books', deadline: '2027-12-31', status: 'on_track', notes: '', milestones: [], books: [] },
+    { id: 'goal-launch-app', title: 'Launch One App', kind: 'standard', category: 'Work', current: 0, target: 7, unit: 'phases', deadline: '2027-09-30', status: 'on_track', notes: '', milestones: [] }
+  ];
+  // Clear remote docs best-effort, then persist fresh starter state
+  for (const t of state.todos) await sync.send('DELETE', `/api/todos/${t.id}`, undefined, state);
+  for (const h of state.habits) await sync.send('DELETE', `/api/habits/${h.id}`, undefined, state);
+  for (const g of state.goals) await sync.send('DELETE', `/api/goals/${g.id}`, undefined, state);
+  for (const r of state.reviews) await sync.send('DELETE', `/api/reviews/${r.id}`, undefined, state);
+  for (const gr of state.groceries) await sync.send('DELETE', `/api/groceries/${gr.id}`, undefined, state);
+  state.todos = []; state.habits = freshHabits; state.goals = freshGoals; state.reviews = []; state.groceries = [];
+  state.meta = { key: 'planner_meta', title: 'Batcomputer — 2027', totalFocusMinutes: 0, focusSessions: 0, dailyPacts: {}, disciplineLog: {}, contingencies: state.meta?.contingencies || [], codeRules: [] };
+  for (const h of freshHabits) await sync.send('POST', '/api/habits', h, state);
+  for (const g of freshGoals) await sync.send('POST', '/api/goals', g, state);
+  await sync.send('PATCH', '/api/meta', { totalFocusMinutes: 0, focusSessions: 0, dailyPacts: {}, disciplineLog: {}, nonNegotiableId: '' }, state);
+  sync.saveLocal(state);
+  render();
+  toast('Fresh slate ready for 2027.', { tone: 'ok' });
 }
 
 function openNightlyAuditModal() {
@@ -390,14 +710,10 @@ function openNightlyAuditModal() {
     bodyHtml: `
       <div class="panel-interactive p-3.5 flex items-center justify-between gap-3">
         <div>
-          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Verdict</p>
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Objective Computed Verdict</p>
           <p class="text-sm font-semibold mt-0.5">${nn ? esc(nn.title) : 'No objective pinned'}</p>
         </div>
-        <select name="verdict" class="field px-2.5 py-1.5 mono text-xs uppercase">
-          <option value="kept" ${(existingLog.verdict || autoVerdict) === 'kept' ? 'selected' : ''}>Kept</option>
-          <option value="floor" ${(existingLog.verdict || autoVerdict) === 'floor' ? 'selected' : ''}>Floor</option>
-          <option value="broken" ${(existingLog.verdict || autoVerdict) === 'broken' ? 'selected' : ''}>Broken</option>
-        </select>
+        <span class="chip px-2.5 py-1 text-xs" style="color:${autoVerdict === 'kept' ? 'var(--ok)' : autoVerdict === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${autoVerdict === 'kept' ? 'var(--ok)' : autoVerdict === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${autoVerdict.toUpperCase()}</span>
       </div>
       <div class="space-y-1.5">
         <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Still Open Today (${missed.length})</p>
@@ -418,7 +734,7 @@ function openNightlyAuditModal() {
     `,
     onSubmit: async (fd) => {
       const nextId = String(fd.get('nextId') || '');
-      const verdict = String(fd.get('verdict') || autoVerdict);
+      const verdict = autoVerdict;
       const lesson = String(fd.get('lesson') || '').trim();
       const dLog = { ...(state.meta?.disciplineLog || {}) };
       dLog[todayKey] = { verdict, reason: lesson, savedAt: new Date().toISOString() };
@@ -429,7 +745,8 @@ function openNightlyAuditModal() {
         patch.nonNegotiableId = nextId;
       }
       await sync.send('PATCH', '/api/meta', patch, state);
-      if (lesson) {
+      // Only log misses/floors to "didn't go well" (never pollute with wins!)
+      if (lesson && verdict !== 'kept') {
         const latest = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
         if (latest) {
           latest.didntGoWell = latest.didntGoWell || [];
@@ -439,7 +756,7 @@ function openNightlyAuditModal() {
       }
       caveAudio.confirm();
       render();
-      toast(`Day sealed: ${verdict.toUpperCase()}. Lights out by 23:00.`, { tone: verdict === 'broken' ? 'urgent' : 'ok' });
+      toast(`Day sealed: ${verdict.toUpperCase()}.`, { tone: verdict === 'broken' ? 'urgent' : 'ok' });
     }
   });
 }
@@ -481,8 +798,14 @@ function toast(msg, { tone = 'default', undoable = false } = {}) {
 
 function syncPillInner() {
   const dot = syncInfo.status === 'atlas' ? 'var(--ok)' : syncInfo.status === 'pending' ? 'var(--amber)' : syncInfo.status === 'offline' ? 'var(--crimson)' : 'var(--platinum)';
-  const text = syncInfo.status === 'atlas' ? 'Saved' : syncInfo.status === 'pending' ? 'Saving…' : syncInfo.status === 'offline' ? 'Offline' : 'Local';
-  return `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${dot};"></span><span>${text}</span>`;
+  const text = syncInfo.status === 'atlas'
+    ? 'Saved'
+    : syncInfo.status === 'pending'
+      ? `${syncInfo.pending || 1} unsaved`
+      : syncInfo.status === 'offline'
+        ? (syncInfo.label || 'Offline')
+        : 'Local';
+  return `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${dot};"></span><span>${esc(text)}</span>`;
 }
 
 function applyTheme(t) {
@@ -495,9 +818,9 @@ function toggleTheme() {
 }
 
 function priorityPill(p) {
-  if (p === 'critical') return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider font-semibold" style="background:var(--crimson-soft);color:var(--crimson);border:1px solid var(--crimson-line);">Urgent</span>`;
-  if (p === 'high') return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider font-semibold" style="background:var(--amber-soft);color:var(--amber);border:1px solid var(--amber-line);">High</span>`;
-  return `<span class="px-1.5 py-0.5 text-[10px] mono uppercase tracking-wider text-[var(--text-dim)]" style="border:1px solid var(--hairline);">Normal</span>`;
+  if (p === 'critical') return `<span class="chip" style="background:var(--crimson-soft);color:var(--crimson);border-color:var(--crimson-line);">Urgent</span>`;
+  if (p === 'high') return `<span class="chip" style="background:var(--amber-soft);color:var(--amber);border-color:var(--amber-line);">High</span>`;
+  return `<span class="chip">Normal</span>`;
 }
 
 let railCollapsed = localStorage.getItem('batcomputer_rail_collapsed') === '1';
@@ -551,30 +874,40 @@ function renderHeader() {
         </nav>
       </div>
 
-      <div class="space-y-2.5 pt-4 border-t border-[var(--line)]">
-        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-[11px] ${railCollapsed ? 'justify-center' : 'justify-between'} gap-2" title="Command palette (${CMD_KEY})">
+      <div class="space-y-2 pt-3 border-t border-[var(--line)]">
+        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-xs ${railCollapsed ? 'justify-center' : 'justify-between'} gap-2" title="Search everything (${CMD_KEY})">
           <span class="flex items-center gap-2">${ICONS.search}<span class="rail-label">Search</span></span>
           <kbd class="rail-meta mono text-[10px] text-[var(--text-dim)]">${CMD_KEY}</kbd>
         </button>
 
-        <button id="btn-rain" class="btn-secondary w-full px-2.5 py-2 text-[11px] justify-center gap-2 ${caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Toggle Batcave rain ambience">
-          ${ICONS.rain}
-          <span class="rail-label mono">${caveAudio.active ? 'Rain: On' : 'Cave Rain'}</span>
-        </button>
+        <div class="rail-pair grid grid-cols-2 gap-1.5">
+          <button id="btn-rain" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Toggle Batcave rain ambience">
+            ${ICONS.rain}
+            <span class="rail-label">${caveAudio.active ? 'On' : 'Rain'}</span>
+          </button>
+          <button id="btn-focus" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
+            ${ICONS.timer}
+            <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Timer'}</span>
+          </button>
+        </div>
 
-        <button id="btn-focus" class="btn-secondary w-full px-2.5 py-2 text-[11px] justify-center gap-2 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
-          ${ICONS.timer}
-          <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Focus Timer'}</span>
-        </button>
+        <div class="rail-meta flex items-center justify-between gap-1 px-1 pt-0.5">
+          <span class="mono text-[9.5px] text-[var(--text-dim)] uppercase tracking-wider">Accent</span>
+          <div class="flex items-center gap-1.5">
+            ${[['gold', '#f4c430', 'Gotham Gold'], ['cyan', '#38bdf8', 'Arkham Cyan'], ['crimson', '#f43f5e', 'Beyond Crimson'], ['silver', '#cbd5e1', 'Stealth Silver']].map(([id, hex, lbl]) => `
+              <button type="button" data-accent-pick="${id}" title="${lbl}" class="w-3.5 h-3.5 rounded-full border cursor-pointer transition hover:scale-110 ${(document.documentElement.getAttribute('data-accent') || 'gold') === id ? 'ring-1 ring-white scale-110' : 'border-white/20 opacity-70'}" style="background:${hex};"></button>
+            `).join('')}
+          </div>
+        </div>
 
         <div class="flex items-center justify-between gap-1 pt-1">
-          <span id="sync-pill" class="rail-meta px-1.5 py-1 text-[10.5px] mono flex items-center gap-1.5 text-[var(--text-dim)]">
+          <button id="sync-pill" class="rail-meta px-1.5 py-1 text-[10.5px] mono flex items-center gap-1.5 text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer rounded" title="Click to retry sync">
             ${syncPillInner()}
-          </span>
-          <div class="flex items-center gap-0.5 ${railCollapsed ? 'mx-auto flex-col' : ''}">
-            <button id="btn-undo" class="btn-icon p-1.5" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.45"' : ''}>${ICONS.undo}</button>
-            <button id="btn-theme" class="btn-icon p-1.5" title="Switch theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
-            <button id="btn-rail-toggle" class="btn-icon p-1.5" title="${railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${railCollapsed ? ICONS.next : ICONS.prev}</button>
+          </button>
+          <div class="flex items-center ${railCollapsed ? 'mx-auto flex-col' : ''}">
+            <button id="btn-undo" class="btn-icon" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.35"' : ''}>${ICONS.undo}</button>
+            <button id="btn-theme" class="btn-icon" title="Switch theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
+            <button id="btn-rail-toggle" class="btn-icon" title="${railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${railCollapsed ? ICONS.next : ICONS.prev}</button>
           </div>
         </div>
       </div>
@@ -608,10 +941,13 @@ function renderHeader() {
 function renderOverview() {
   const st = computeStats();
   const disc = computeDiscipline();
+  const loginStats = computeLoginStats();
   const todayKey = isoDate(new Date());
+  // Only show tasks due today or overdue (or undated) on Command — never dump Jan 2027 backlog here!
   const openTodos = state.todos
-    .filter((t) => !t.completed)
+    .filter((t) => !t.completed && (!t.dueDate || t.dueDate <= todayKey))
     .sort((a, b) => ({ critical: 0, high: 1, standard: 2 }[a.priority] ?? 2) - ({ critical: 0, high: 1, standard: 2 }[b.priority] ?? 2));
+  const futureCount = state.todos.filter((t) => !t.completed && t.dueDate && t.dueDate > todayKey).length;
   const latestRev = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
   const vuln = computeVulnerabilities();
   const nn = getNonNegotiable();
@@ -630,108 +966,122 @@ function renderOverview() {
   }
 
   return `
-    <div class="space-y-4 fade-in">
-      <!-- Top Header: Calm single-source readiness + Sleep cutoff -->
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div class="px-3 py-2 -mx-3 -my-2 rounded-lg" style="background:linear-gradient(90deg, rgba(5,7,10,0.58) 0%, rgba(5,7,10,0.28) 72%, transparent 100%);">
-          <p class="mono text-[11px] text-[var(--text-sec)] uppercase tracking-wider" style="text-shadow:0 1px 10px rgba(0,0,0,0.95);">Gotham Case Log · ${esc(vuln.verdict)}</p>
-          <h1 class="display text-2xl sm:text-3xl font-bold text-[var(--text)] mt-0.5 uppercase tracking-[0.06em]" style="text-shadow:0 2px 16px rgba(0,0,0,0.85);">Command Center</h1>
+    <div class="space-y-3.5 fade-in">
+      <!-- Clean Unified Header Row (no Scotch-tape gradient, matching metric sizes!) -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="mono text-[11px] text-[var(--text-sec)]">Gotham · ${esc(formatShortDate(new Date()))} · ${esc(vuln.verdict)}</p>
+          <h1 class="display text-2xl font-bold text-[var(--text)] tracking-[0.04em]">Command Center</h1>
         </div>
         <div class="flex items-center gap-4 flex-wrap">
+          <div class="score-ring-wrap" title="Daily overall score">${svgRing(st.overall, 52, 4.5, st.overall >= 75 ? 'var(--ok)' : 'var(--amber)')}</div>
+          <div class="h-7 w-px bg-[var(--line)]"></div>
           <div>
-            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Overall Score</p>
-            <p class="display text-2xl font-bold text-[var(--amber)] leading-tight">${st.overall}%</p>
+            <p class="mono text-[10px] text-[var(--text-dim)] uppercase tracking-wider whitespace-nowrap">Sleep by 23:00</p>
+            <p class="display text-xl font-bold leading-tight whitespace-nowrap ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
           </div>
-          <div class="h-8 w-px bg-[var(--line)]"></div>
-          <div>
-            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] whitespace-nowrap">Sleep by 23:00</p>
-            <p class="display text-xl sm:text-2xl font-bold leading-tight whitespace-nowrap ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
-          </div>
-          <button id="btn-watch" class="${nightWatch ? 'btn-danger' : 'btn-secondary'} px-3 py-2 text-[11px]" title="Toggle red-light stealth cave mode">${nightWatch ? 'Night Watch: On' : 'Night Watch'}</button>
-          <button id="btn-audit" class="btn-danger px-3 py-2 text-[11px]">Nightly Verdict</button>
+          <button id="btn-briefing" class="btn-secondary px-2.5 py-1.5" title="Guided 90s Morning Briefing or Evening Debrief">${new Date().getHours() >= 19 ? 'Evening Debrief' : 'Morning Brief'}</button>
+          <button id="btn-alerts" class="${state.meta?.remindersEnabled ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5" title="Toggle opt-in browser reminders">${state.meta?.remindersEnabled ? 'Alerts On' : 'Alerts'}</button>
+          <button id="btn-watch" class="${nightWatch ? 'btn-danger' : 'btn-secondary'} px-3 py-1.5" title="Toggle stealth red-light cave mode">${nightWatch ? 'Night Watch On' : 'Night Watch'}</button>
+          <button id="btn-audit" class="btn-danger px-3 py-1.5">Nightly Verdict</button>
         </div>
       </div>
 
-      <!-- DISCIPLINE CHAIN BAR: No-Zero-Day Chain + 14-Day Accountability Strip -->
-      <section class="panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div class="flex items-center gap-5 flex-wrap">
-          <div>
-            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">No-Zero-Day Chain</p>
-            <p class="display text-2xl font-bold leading-tight ${disc.todayStatus === 'broken' ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${disc.chain} <span class="text-sm font-semibold text-[var(--text-sec)]">${disc.chain === 1 ? 'DAY' : 'DAYS'}</span></p>
+      <!-- Compact Discipline Chain Bar (labeled 14-day clickable strip, calm secondary Pact button) -->
+      <section class="panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-4 flex-wrap">
+          <div class="whitespace-nowrap">
+            <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] block">No-Zero Chain</span>
+            <span class="display text-lg font-bold ${disc.todayStatus === 'broken' ? 'text-[var(--crimson)]' : 'text-[var(--amber)]'}">${disc.chain} ${disc.chain === 1 ? 'Day' : 'Days'}</span>
           </div>
-          <div class="h-7 w-px bg-[var(--line)] hidden sm:block"></div>
-          <div>
-            <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">30-Day Integrity</p>
-            <p class="display text-xl font-bold leading-tight text-[var(--text)]">${disc.integrityPct}% <span class="mono text-[10px] text-[var(--text-dim)] font-normal">${disc.saved30}/30</span></p>
+          <div class="h-6 w-px bg-[var(--line)] hidden sm:block"></div>
+          <div class="whitespace-nowrap">
+            <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] block">30-Day Integrity</span>
+            <span class="display text-lg font-bold text-[var(--text)]">${disc.integrityPct}% <span class="mono text-[10px] text-[var(--text-dim)] font-normal">${disc.saved30}/30</span></span>
           </div>
-          <div class="flex items-center gap-1" title="Last 14 days: Gold = Kept, Dim Amber = Floor, Red = Missed">
-            ${disc.ribbon.map((d) => {
-              const bg = d.status === 'kept' ? 'var(--amber)' : d.status === 'floor' ? 'rgba(244,196,48,0.42)' : 'rgba(239,68,68,0.45)';
-              return `<span class="w-3 h-5 rounded-[3px] transition ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}" style="background:${bg};" data-tip="${esc(`${d.label}: ${d.status.toUpperCase()}${d.reason ? ` — ${d.reason}` : ''}`)}"></span>`;
-            }).join('')}
+          <div class="h-6 w-px bg-[var(--line)] hidden sm:block"></div>
+          <button type="button" id="btn-login-log" class="text-left whitespace-nowrap cursor-pointer rounded px-1.5 py-0.5 -mx-1.5 transition hover:bg-[var(--row-hover)]" title="View daily login history">
+            <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] block">Login Streak</span>
+            <span class="display text-lg font-bold text-[var(--ok)]">${loginStats.current} ${loginStats.current === 1 ? 'Day' : 'Days'} <span class="mono text-[10px] text-[var(--text-dim)] font-normal">${loginStats.today ? `${fmtLoginTime(loginStats.today.firstAt)} · ${loginStats.today.count}×` : ''}</span></span>
+          </button>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center gap-1">
+              ${disc.ribbon.map((d) => {
+                const bg = d.status === 'kept' ? 'var(--amber)' : d.status === 'floor' ? 'rgba(244,196,48,0.42)' : 'rgba(229,83,83,0.45)';
+                return `<button type="button" data-open-day="${d.key}" class="w-3.5 h-4 rounded-[4px] cursor-pointer transition hover:scale-110 ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}" style="background:${bg};" data-tip="${esc(`${d.label}: ${d.status.toUpperCase()}${d.reason ? ` — ${d.reason}` : ''} (click to edit)`)}"></button>`;
+              }).join('')}
+            </div>
+            <div class="flex justify-between mono text-[9px] text-[var(--text-dim)]">
+              <span>13d ago</span>
+              <span>Click any day to log</span>
+              <span>Today</span>
+            </div>
           </div>
         </div>
-        <div class="flex items-center gap-2">
-          <span class="mono text-[10.5px] uppercase px-2.5 py-1 rounded border ${disc.todayStatus === 'kept' ? 'border-[var(--ok)] text-[var(--ok)]' : disc.todayStatus === 'floor' ? 'border-[var(--amber-line)] text-[var(--amber)]' : 'border-[var(--crimson-line)] text-[var(--crimson)]'}">${disc.todayStatus === 'kept' ? 'Today Secured' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'At Risk Today'}</span>
-          <button id="btn-pact" class="${disc.pact ? 'btn-secondary' : 'btn-primary'} px-3 py-1.5 text-[11px]">${disc.pact ? 'Edit Pact' : 'Sign Daily Pact'}</button>
+        <div class="flex items-center gap-2.5">
+          <span class="chip" style="color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${disc.todayStatus === 'kept' ? 'Today Kept' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'Open Today'}</span>
+          <button id="btn-pact" class="btn-secondary px-3 py-1.5" style="${disc.pact ? '' : 'border-color:var(--amber-line);color:var(--amber);'}">${disc.pact ? 'Edit Pact' : 'Sign Pact'}</button>
         </div>
       </section>
 
-      ${disc.twiceRisk.length ? `
-        <section class="panel px-5 py-3 flex flex-wrap items-center justify-between gap-3" style="border-left: 3px solid var(--crimson); background: linear-gradient(90deg, rgba(239,68,68,0.16) 0%, var(--glass) 60%);">
-          <div class="min-w-0">
-            <p class="mono text-[10px] uppercase tracking-wider text-[var(--crimson)] font-semibold">Never Miss Twice Alert</p>
-            <p class="text-sm text-[var(--text)]">Missed yesterday: <strong>${esc(disc.twiceRisk.map((r) => r.habit.name).join(', '))}</strong>. Do it full or save the streak with the floor today.</p>
-          </div>
-          <div class="flex items-center gap-2 shrink-0 flex-wrap">
-            ${disc.twiceRisk.slice(0, 2).map((r) => `
-              <button data-floor-habit="${r.habit.id}" class="btn-secondary px-2.5 py-1.5 text-[11px]">${esc(r.habit.name)}: ${esc(r.floor.label)}</button>
-            `).join('')}
-          </div>
-        </section>
-      ` : ''}
+      <!-- CLEAR YOUR HEAD Brain-Dump Auto-Sorter w/ Live Preview (Feature #6) -->
+      <div class="space-y-1.5">
+        <form id="form-clear-head" class="clear-head-bar">
+          <span class="mono text-[10px] uppercase tracking-[0.14em] text-[var(--amber)] shrink-0 hidden sm:inline">Clear Your Head</span>
+          <input id="clear-head-input" placeholder="e.g. gym 6pm 90m, buy eggs, idea: dark UI, ship API every weekday !high #app" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none py-1.5" autocomplete="off" />
+          <button type="submit" class="btn-primary px-3.5 py-1.5 text-xs shrink-0">Sort →</button>
+        </form>
+        <div id="sort-preview-row" class="sort-preview-row hidden"></div>
+        ${lastSortSummary ? `<div class="mono text-[11px] text-[var(--ok)] px-1 flex items-center justify-between gap-2"><span>${esc(lastSortSummary)}</span><button type="button" id="btn-dismiss-sort" class="text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">×</button></div>` : ''}
+      </div>
 
-      <!-- ABOVE THE FOLD: Work First (7 cols) + Compact 3D Bat Emblem (5 cols) -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <section class="lg:col-span-7 panel p-5 space-y-4 overflow-hidden">
-          <div class="pointer-events-none absolute -bottom-6 -right-4 text-[var(--amber)] opacity-[0.045] scale-[4.2] origin-bottom-right" aria-hidden="true">${ICONS.bat}</div>
-          <div class="flex items-center justify-between gap-2 relative z-10">
-            <h2 class="display text-sm font-bold uppercase tracking-[0.08em] text-[var(--text)]">Today’s Focus</h2>
-            <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">All tasks →</button>
+      <!-- ABOVE THE FOLD: 8-col Work Surface + 4-col Compact Bat Emblem (fits ALL 4 habits cleanly!) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <section class="lg:col-span-8 panel p-4 space-y-3 overflow-hidden">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] text-[var(--text)]">Today’s Focus</h2>
+            <div class="flex items-center gap-3">
+              ${(() => {
+                const overdueN = state.todos.filter((t) => !t.completed && t.dueDate && t.dueDate < todayKey).length;
+                return overdueN > 0 ? `<button id="btn-triage-overdue" class="btn-rescue px-2.5 py-0.5 text-[10.5px]">Triage ${overdueN} Overdue</button>` : '';
+              })()}
+              <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">All tasks${futureCount ? ` (+${futureCount} later)` : ''} →</button>
+            </div>
           </div>
 
           ${nn ? `
-            <div class="row-focus px-4 py-3.5 flex flex-col sm:flex-row sm:items-center gap-3 relative z-10">
+            <div class="row-focus px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
               <div class="flex items-start gap-3 flex-1 min-w-0">
-                <button data-toggle-todo="${nn.id}" class="check mt-0.5 ${nn.completed ? 'on' : ''}" aria-label="Complete main focus">${nn.completed ? ICONS.check : ''}</button>
+                <button data-toggle-todo="${nn.id}" class="check mt-0.5 ${nn.completed ? 'on' : ''}" aria-label="Complete primary objective">${nn.completed ? ICONS.check : ''}</button>
                 <div class="flex-1 min-w-0">
-                  <p class="mono text-[10px] uppercase tracking-wider text-[var(--crimson)]">Primary Objective</p>
-                  <p class="text-[15px] font-semibold leading-snug text-[var(--text)] ${nn.completed ? 'line-through text-[var(--text-dim)]' : ''}">${esc(nn.title)}</p>
-                  ${disc.pact ? `<p class="mono text-[10.5px] text-[var(--amber)] mt-1">Pact signed · by ${esc(disc.pact.deadline)} · fallback: ${esc(disc.pact.fallback)}</p>` : ''}
+                  <p class="mono text-[10px] uppercase tracking-wider text-[var(--amber)]">Primary Objective</p>
+                  <p class="text-[14.5px] font-semibold leading-snug text-[var(--text)] ${nn.completed ? 'line-through text-[var(--text-dim)]' : ''}">${esc(nn.title)}</p>
+                  ${disc.pact && (!disc.pact.taskId || disc.pact.taskId === nn.id) ? `<p class="mono text-[10.5px] text-[var(--text-sec)] mt-0.5">Pact signed · by ${esc(disc.pact.deadline)} · fallback: ${esc(disc.pact.fallback)}</p>` : ''}
                 </div>
               </div>
-              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-3.5 py-2 shrink-0 self-start sm:self-center">Start Focus</button>` : `<span class="mono text-xs text-[var(--ok)] font-semibold">Done</span>`}
+              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-3.5 py-2 shrink-0 self-start sm:self-center">Start Focus</button>` : `<span class="chip" style="color:var(--ok);border-color:var(--ok);">Done</span>`}
             </div>
           ` : ''}
 
-          <div class="space-y-1">
+          <div class="space-y-0.5">
             ${openTodos.filter((t) => t.id !== nn?.id).slice(0, 4).map((t) => `
-              <div class="panel-inset px-3 py-2.5 flex items-start sm:items-center gap-3">
-                <button data-toggle-todo="${t.id}" class="check mt-0.5 sm:mt-0" aria-label="Complete ${esc(t.title)}"></button>
-                <span class="text-sm flex-1 leading-snug text-[var(--text)]">${esc(t.title)}</span>
-                <div class="flex items-center gap-1.5 shrink-0">
+              <div class="panel-inset px-3 py-2 flex items-start gap-3">
+                <button data-toggle-todo="${t.id}" class="check mt-0.5" aria-label="Complete ${esc(t.title)}"></button>
+                <span class="text-sm flex-1 leading-snug text-[var(--text)]">${esc(t.title)}${t.dueDate && t.dueDate < todayKey ? ` <span class="mono text-[10px] text-[var(--crimson)] ml-1">Overdue</span>` : ''}</span>
+                <div class="flex items-center gap-2.5 shrink-0 mt-0.5">
                   ${priorityPill(t.priority)}
-                  <button data-lock-nn="${t.id}" class="btn-util px-2 py-1 text-[10px]" title="Pin as Main Focus">Pin</button>
+                  <button data-lock-nn="${t.id}" class="btn-util px-2 py-0.5 text-[10.5px]" title="Pin as Primary Objective">Pin</button>
                 </div>
               </div>
-            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-4 text-center">No remaining tasks today.</p>`}
+            `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-3 text-center">No other tasks due today.</p>`}
           </div>
 
-          <div class="pt-3 border-t border-[var(--line-soft)] space-y-2.5 relative z-10">
+          <div class="pt-3 border-t border-[var(--line-soft)] space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Habits (${st.habitPct}% last 7d)${disc.floorMode ? ' · <span class="text-[var(--amber)]">FLOOR MODE</span>' : ''}</p>
-              <div class="flex items-center gap-3">
-                <button id="btn-floor-mode" class="mono text-[11px] ${disc.floorMode ? 'text-[var(--amber)]' : 'text-[var(--text-dim)] hover:text-[var(--text)]'} cursor-pointer">${disc.floorMode ? 'Exit Floor Mode' : 'Hard day? Floor'}</button>
+              <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Habits (${st.habitPct}% last 7d)${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]">Save ${esc(r.habit.name)}</button>`).join('')}
+                <button id="btn-floor-mode" class="mono text-[11px] ${disc.floorMode ? 'text-[var(--amber)]' : 'text-[var(--text-dim)] hover:text-[var(--text)]'} cursor-pointer">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
                 <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Weekly grid →</button>
               </div>
             </div>
@@ -745,39 +1095,49 @@ function renderOverview() {
                 const isSleep = /sleep/i.test(h.name);
                 const isRead = /read/i.test(h.name);
                 const delta = isSleep ? Math.max(0, target - val) : disc.floorMode ? Math.max(0, fl.value - val) : isRead ? 10 : Number(h.step || 1);
+                const minusDelta = isRead ? 10 : Number(h.step || 1);
                 const cta = done ? (val >= fullTarget ? 'Done' : 'Floor') : (disc.floorMode ? fl.label : isSleep ? `Log ${target}h` : isRead ? '+10p' : h.unit === 'session' ? 'Log' : `+${delta}${h.unit === 'L' ? 'L' : ''}`);
-                return `<div class="panel-interactive px-3 py-2.5 flex items-center justify-between gap-2">
+                const dots14 = [];
+                for (let o = -13; o <= 0; o++) {
+                  const dk = isoDate(addDays(base, o));
+                  const dv = Number((h.logs || {})[dk] || 0);
+                  dots14.push(`<span class="habit-dot ${dv >= fullTarget ? 'on' : dv > 0 ? 'partial' : ''}" title="${dk}: ${dv}/${fullTarget}"></span>`);
+                }
+                return `<div class="panel-interactive px-3 py-2 flex items-center justify-between gap-2">
                   <div class="min-w-0">
                     <p class="text-xs font-semibold text-[var(--text)]">${esc(h.name)}</p>
                     <p class="mono text-[10.5px] ${done ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}">${val} / ${target} ${esc(h.unit)}</p>
+                    <div class="flex items-center gap-[2px] mt-1">${dots14.join('')}</div>
                   </div>
-                  <button ${done ? 'disabled' : (disc.floorMode ? `data-floor-habit="${h.id}"` : `data-step-habit="${h.id}" data-delta="${delta}"`)} class="${done ? 'btn-util opacity-60 cursor-default' : 'btn-secondary'} px-2.5 py-1 text-[10.5px] shrink-0">${cta}</button>
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${val > 0 ? `<button data-step-habit="${h.id}" data-delta="${-minusDelta}" class="btn-icon w-6 h-6 text-xs mono" title="Undo step" aria-label="Subtract ${esc(h.name)}">−</button>` : ''}
+                    <button ${done ? 'disabled' : (disc.floorMode ? `data-floor-habit="${h.id}"` : `data-step-habit="${h.id}" data-delta="${delta}"`)} class="${done ? 'btn-util opacity-60 cursor-default' : 'btn-habit-go'} px-3 py-1 text-[11px]">${cta}</button>
+                  </div>
                 </div>`;
               }).join('')}
             </div>
           </div>
         </section>
 
-        <!-- Compact Brave Arkham Sovereign 3D Bat Stage -->
-        <section class="lg:col-span-5 batcave-hero reticle-corners holo-box flex flex-col justify-between ${holoFullscreen ? 'fullscreen' : 'min-h-[300px]'}">
-          <div class="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2 relative z-10">
+        <!-- Compact 4-col Bat Emblem Stage (no dead void, Quote visible above fold!) -->
+        <section class="lg:col-span-4 batcave-hero reticle-corners holo-box flex flex-col ${holoFullscreen ? 'fullscreen' : ''}">
+          <div class="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 relative z-10">
             <div class="mode-bar">
               ${[['emblem', 'Emblem'], ['city', 'Gotham'], ['data', 'Stats']].map(([m, l]) => `
                 <button data-holo-mode="${m}" class="btn-mode ${holo.mode === m ? 'active' : ''}">${l}</button>
               `).join('')}
             </div>
             <div class="flex items-center gap-1">
-              <button id="holo-reset" class="btn-util px-2 py-1 text-[10px]">Reset</button>
+              <button id="holo-reset" class="btn-util px-2 py-1 text-[10.5px]">Reset</button>
               <button id="holo-full" class="btn-util p-1.5" title="Fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
             </div>
           </div>
 
-          <div class="${holoFullscreen ? 'flex-1 h-full' : 'h-[235px] sm:h-[260px]'} relative w-full">
+          <div class="${holoFullscreen ? 'flex-1 h-full' : 'h-[210px]'} relative w-full">
             <canvas id="holo-canvas" aria-label="Interactive 3D Bat emblem"></canvas>
             ${holoFullscreen ? `<button id="holo-full-exit" class="btn-secondary absolute top-3 right-3 px-3 py-1.5 text-xs z-20">Exit</button>` : ''}
           </div>
 
-          <!-- Quiet Hourly Quote integrated cleanly under the Emblem -->
           <div class="${holoFullscreen ? 'hidden' : ''} px-4 py-3 border-t border-[var(--line-soft)] flex items-start justify-between gap-2">
             <div class="min-w-0">
               <p id="hourly-quote-text" class="text-xs text-[var(--text-sec)] leading-relaxed">“${esc(q.text)}”</p>
@@ -788,93 +1148,166 @@ function renderOverview() {
               </p>
             </div>
             <div class="flex items-center shrink-0">
-              <button id="q-prev" class="btn-icon p-1" aria-label="Previous quote">${ICONS.prev}</button>
-              <button id="q-next" class="btn-icon p-1" aria-label="Next quote">${ICONS.next}</button>
+              <button id="q-prev" class="btn-icon" aria-label="Previous quote">${ICONS.prev}</button>
+              <button id="q-next" class="btn-icon" aria-label="Next quote">${ICONS.next}</button>
             </div>
           </div>
         </section>
       </div>
 
-      <!-- Bottom Row: 2027 Goals Snapshot + 12-Week Consistency Heatmap -->
+      <!-- Tactical Vitals Row: Liquid-Fill Water + 7-Day Sleep Bars + One Line a Day & Mood -->
+      ${(() => {
+        const wHabit = state.habits.find((h) => /water|hydrat/i.test(`${h.id} ${h.name}`));
+        const sHabit = state.habits.find((h) => /sleep|recover/i.test(`${h.id} ${h.name}`));
+        const wVal = wHabit ? Number((wHabit.logs || {})[todayKey] || 0) : 0;
+        const wTgt = wHabit ? Math.max(0.5, Number(wHabit.target || 3)) : 3;
+        const wPct = Math.min(100, Math.round((wVal / wTgt) * 100));
+        const wDots = Array.from({ length: 8 }, (_, i) => i + 1 <= Math.round((wVal / wTgt) * 8));
+        const sTgt = sHabit ? Number(sHabit.target || 7.5) : 7.5;
+        const sBars = [];
+        for (let off = -6; off <= 0; off++) {
+          const dt = addDays(base, off);
+          const dk = isoDate(dt);
+          const sv = sHabit ? Number((sHabit.logs || {})[dk] || 0) : 0;
+          sBars.push({ dk, day: dt.toLocaleDateString('en-US', { weekday: 'narrow' }), sv, hPct: Math.min(100, Math.round((sv / 10) * 100)) });
+        }
+        const curMood = (state.meta?.moodLog || {})[todayKey] || '';
+        const curLine = (state.meta?.dailyJournal || {})[todayKey] || '';
+        return `
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <section class="md:col-span-4 panel p-4 flex items-center gap-4">
+              <div class="water-vessel" aria-label="Hydration level ${wPct}%">
+                <div class="water-fill" style="height:${wPct}%;"></div>
+              </div>
+              <div class="flex-1 min-w-0 space-y-2">
+                <div class="flex items-baseline justify-between gap-2">
+                  <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Hydration</span>
+                  <span class="display text-lg font-bold text-[var(--text)]">${wVal}<span class="mono text-xs text-[var(--text-dim)]">/${wTgt}${esc(wHabit?.unit || 'L')}</span></span>
+                </div>
+                <div class="flex items-center gap-1.5">${wDots.map((on) => `<span class="water-dot ${on ? 'on' : ''}"></span>`).join('')}</div>
+                <div class="flex items-center gap-1.5 pt-0.5">
+                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${-(wHabit.step || 0.5)}"` : 'disabled'} class="btn-util px-2.5 py-1 text-xs mono">−</button>
+                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${wHabit.step || 0.5}"` : 'disabled'} class="btn-habit-go px-3 py-1 text-xs mono flex-1">+${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')}</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="md:col-span-4 panel p-4 space-y-2.5">
+              <div class="flex items-baseline justify-between gap-2">
+                <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">7-Day Sleep</span>
+                <span class="mono text-xs text-[var(--amber)]">${sBars[6].sv}h today · goal ${sTgt}h</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1.5 items-end h-[56px]">
+                ${sBars.map((b) => `
+                  <button type="button" data-open-day="${b.dk}" class="flex flex-col items-center justify-end gap-1 h-full cursor-pointer group" title="${b.dk}: ${b.sv}h (click to edit)">
+                    <div class="w-full flex-1 flex items-end bg-[var(--card-soft)] rounded-[4px] overflow-hidden border border-[var(--line-soft)]">
+                      <div class="w-full rounded-t-[3px] transition-all duration-300" style="height:${Math.max(b.sv > 0 ? 10 : 0, b.hPct)}%;background:${b.sv >= sTgt ? 'linear-gradient(180deg,#4ade80,#16a34a)' : b.sv > 0 ? 'linear-gradient(180deg,#ffe066,#f4c430)' : 'transparent'};"></div>
+                    </div>
+                    <span class="mono text-[9.5px] ${b.dk === todayKey ? 'text-[var(--amber)] font-bold' : 'text-[var(--text-dim)]'}">${b.day}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </section>
+
+            <section class="md:col-span-4 panel p-4 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">One Line a Day</span>
+                <span id="one-line-status" class="mono text-[9.5px] text-[var(--text-dim)]">${curLine ? 'Saved' : '5s log'}</span>
+              </div>
+              <input id="one-line-input" value="${esc(curLine)}" maxlength="300" placeholder="One honest sentence about today..." class="field w-full px-3 py-1.5 text-xs" />
+              <div class="flex items-center gap-1 flex-wrap">
+                ${[['locked', 'Locked In'], ['sharp', 'Sharp'], ['steady', 'Steady'], ['tired', 'Tired'], ['low', 'Low']].map(([id, lbl]) => `
+                  <button type="button" data-mood="${id}" class="mood-btn ${curMood === id ? 'on' : ''}">${lbl}</button>
+                `).join('')}
+              </div>
+            </section>
+          </div>
+        `;
+      })()}
+
+      <!-- Bottom Row: 2027 Goals + Clickable 12-Week Consistency Heatmap -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section class="lg:col-span-5 panel p-5 space-y-3.5">
+        <section class="lg:col-span-5 panel p-4 space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="display text-sm font-bold uppercase tracking-[0.08em]">2027 Goals</h2>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">2027 Goals</h2>
             <button data-tab="goals" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Open →</button>
           </div>
-          <div class="space-y-3">
+          <div class="space-y-2.5">
             ${state.goals.slice(0, 3).map((g) => {
               const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
-              return `<div class="space-y-1.5">
+              return `<div class="space-y-1">
                 <div class="flex justify-between text-xs">
                   <span class="font-medium text-[var(--text)]">${esc(g.title)}</span>
-                  <span class="mono text-[var(--amber)]">${g.current} / ${g.target} ${esc(g.unit || '')} · ${pct}%</span>
+                  <span class="mono text-[var(--amber)]">${g.current}/${g.target} ${esc(g.unit || '')} · ${pct}%</span>
                 </div>
                 <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? 'var(--ok)' : 'var(--amber)'};"></div></div>
               </div>`;
             }).join('')}
           </div>
           ${latestRev?.topThree?.length ? `
-            <div class="pt-3 border-t border-[var(--line-soft)] space-y-1.5">
+            <div class="pt-2.5 border-t border-[var(--line-soft)] space-y-1">
               <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Weekly Priorities</p>
               ${latestRev.topThree.slice(0, 3).map((item, i) => `
-                <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="panel-inset w-full px-2.5 py-1.5 flex items-center gap-2.5 text-left cursor-pointer">
-                  <span class="check ${item.done ? 'on' : ''}">${item.done ? ICONS.check : ''}</span>
-                  <span class="text-xs flex-1 ${item.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text)]'}">${i + 1}. ${esc(item.text)}</span>
+                <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="panel-inset w-full px-2 py-1.5 flex items-start gap-2 text-left cursor-pointer">
+                  <span class="check mt-0.5 ${item.done ? 'on' : ''}">${item.done ? ICONS.check : ''}</span>
+                  <span class="text-xs flex-1 leading-snug ${item.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text)]'}">${i + 1}. ${esc(item.text)}</span>
                 </button>
               `).join('')}
             </div>
           ` : ''}
         </section>
 
-        <section class="lg:col-span-7 panel p-5 space-y-3.5">
+        <section class="lg:col-span-7 panel p-4 space-y-3">
           <div class="flex items-center justify-between flex-wrap gap-2">
-            <h2 class="display text-sm font-bold uppercase tracking-[0.08em]">12-Week Consistency</h2>
-            <div class="flex items-center gap-1.5 mono text-[10px] text-[var(--text-dim)]">
-              <span>Less</span>
-              <span class="w-2.5 h-2.5 rounded-sm bg-[var(--card-soft)] border border-[var(--line)]"></span>
-              <span class="w-2.5 h-2.5 rounded-sm" style="background:rgba(244,196,48,0.38)"></span>
-              <span class="w-2.5 h-2.5 rounded-sm" style="background:var(--amber)"></span>
-              <span>More</span>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">12-Week Consistency</h2>
+            <div class="flex items-center gap-3">
+              <button data-goto-year="1" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Full 365-Day Year →</button>
+              <div class="flex items-center gap-1.5 mono text-[10px] text-[var(--text-dim)]">
+                <span>Less</span>
+                <span class="w-2.5 h-2.5 rounded-[3px] bg-[var(--card-soft)] border border-[var(--line)]"></span>
+                <span class="w-2.5 h-2.5 rounded-[3px]" style="background:rgba(244,196,48,0.38)"></span>
+                <span class="w-2.5 h-2.5 rounded-[3px]" style="background:var(--amber)"></span>
+                <span>More</span>
+              </div>
             </div>
           </div>
           <div class="overflow-x-auto scroll-thin pb-1">
             <div class="grid grid-flow-col grid-rows-7 gap-1 w-max">
               ${hmCells.map((c) => {
                 const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.30)' : c.ratio < 1 ? 'rgba(244,196,48,0.62)' : 'var(--amber)';
-                return `<div class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits`)}"></div>`;
+                return `<button type="button" data-open-day="${c.k}" class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
               }).join('')}
             </div>
           </div>
           <div class="pt-3 border-t border-[var(--line-soft)] flex items-center justify-between flex-wrap gap-2">
-            <span class="mono text-[11px] text-[var(--text-dim)]">Backup & restore your planner JSON</span>
+            <button id="btn-fresh" class="mono text-[11px] text-[var(--text-dim)] hover:text-[var(--crimson)] cursor-pointer">Start Fresh (clear demo data)</button>
             <div class="flex gap-2">
-              <button id="btn-export" class="btn-secondary px-3 py-1.5 text-[11px]">${ICONS.download} Export</button>
-              <button id="btn-import" class="btn-secondary px-3 py-1.5 text-[11px]">${ICONS.upload} Import</button>
+              <button id="btn-export" class="btn-secondary px-3 py-1.5 text-xs">${ICONS.download} Export</button>
+              <button id="btn-import" class="btn-secondary px-3 py-1.5 text-xs">${ICONS.upload} Import</button>
             </div>
           </div>
         </section>
       </div>
 
-      <!-- IF -> THEN Automatic Discipline Reflexes -->
-      <section class="panel p-5 space-y-3">
+      <!-- IF -> THEN Reflex Rules -->
+      <section class="panel p-4 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h2 class="display text-sm font-bold uppercase tracking-[0.08em] text-[var(--text)]">If → Then Reflex Rules</h2>
-            <p class="mono text-[10.5px] text-[var(--text-dim)] mt-0.5">Pre-decided responses so tired willpower never gets a vote.</p>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] text-[var(--text)]">If → Then Reflex Rules</h2>
+            <p class="mono text-[10.5px] text-[var(--text-dim)]">Pre-decided responses when motivation drops.</p>
           </div>
-          <button id="btn-add-reflex" class="btn-secondary px-3 py-1.5 text-[11px]">+ Add Rule</button>
+          <button id="btn-add-reflex" class="btn-secondary px-3 py-1.5 text-xs">+ Add Rule</button>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
           ${rules.map((c) => `
             <div class="panel-interactive p-3 flex items-start justify-between gap-2">
               <div class="space-y-1 text-xs leading-snug">
                 <p class="text-[var(--text-dim)]"><span class="mono text-[var(--crimson)] font-semibold">IF</span> ${esc(c.trigger)}</p>
                 <p class="text-[var(--text)]"><span class="mono text-[var(--amber)] font-semibold">THEN</span> ${esc(c.response)}</p>
               </div>
-              <button data-del-reflex="${c.id}" class="btn-icon btn-icon-danger p-1 shrink-0" title="Remove rule">${ICONS.x}</button>
+              <button data-del-reflex="${c.id}" class="btn-icon btn-icon-danger shrink-0" title="Remove rule">${ICONS.x}</button>
             </div>
-          `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">No reflex rules yet. Add one trigger you struggle with.</p>`}
+          `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">No reflex rules yet.</p>`}
         </div>
       </section>
     </div>
@@ -884,8 +1317,17 @@ function renderOverview() {
 // ---------- VIEW: TODAY (Targeted search updates + Real Drag-and-Drop Kanban) ----------
 function getFilteredTodos() {
   const q = todoSearch.trim().toLowerCase();
+  const todayKey = isoDate(new Date());
   return state.todos
-    .filter((t) => todoFilter === 'active' ? !t.completed : todoFilter === 'done' ? t.completed : todoFilter === 'critical' ? t.priority === 'critical' : true)
+    .filter((t) => {
+      if (todoFilter === 'today') return !t.completed && (!t.dueDate || t.dueDate === todayKey);
+      if (todoFilter === 'overdue') return !t.completed && t.dueDate && t.dueDate < todayKey;
+      if (todoFilter === 'upcoming') return !t.completed && t.dueDate && t.dueDate > todayKey;
+      if (todoFilter === 'active') return !t.completed;
+      if (todoFilter === 'done') return t.completed;
+      if (todoFilter === 'critical') return t.priority === 'critical';
+      return true;
+    })
     .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.category || '').toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q))
     .sort((a, b) => a.completed !== b.completed ? (a.completed ? 1 : -1) : ({ critical: 0, high: 1, standard: 2 }[a.priority] ?? 2) - ({ critical: 0, high: 1, standard: 2 }[b.priority] ?? 2));
 }
@@ -906,11 +1348,24 @@ function renderTodoCard(t, isBoard = false) {
           ${t.dueDate ? `<span class="mono text-[11px] text-[var(--text-muted)]">${esc(t.dueDate)}</span>` : ''}
           ${t.dueTime ? `<span class="mono text-[11px] text-[var(--text-muted)]">${esc(t.dueTime)}</span>` : ''}
           ${recBadge}
+          ${Number(t.estMins || 0) > 0 ? `<span class="chip">~${t.estMins}m</span>` : ''}
+          ${Array.isArray(t.subtasks) && t.subtasks.length ? `<span class="chip">${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps</span>` : ''}
           ${Number(t.focusMins || 0) > 0 ? `<span class="mono text-[11px] text-[var(--accent)]">${t.focusMins}m focus</span>` : ''}
         </div>
+        ${!isBoard && Array.isArray(t.subtasks) && t.subtasks.length ? `
+          <div class="pt-1 space-y-1">
+            ${t.subtasks.map((st) => `
+              <button data-toggle-subtask="${t.id}" data-sub-id="${st.id}" class="flex items-center gap-2 text-xs text-left cursor-pointer hover:text-[var(--text)] ${st.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text-sec)]'}">
+                <span class="w-3.5 h-3.5 rounded-[3px] border inline-flex items-center justify-center shrink-0 ${st.done ? 'bg-[var(--amber)] border-[var(--amber)] text-[var(--ink-on-amber)]' : 'border-[var(--line-strong)]'}">${st.done ? '✓' : ''}</span>
+                <span>${esc(st.text)}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
         ${!isBoard && t.notes ? `<p class="text-xs text-[var(--text-secondary)]">${esc(t.notes)}</p>` : ''}
       </div>
       <div class="flex items-center gap-0.5 shrink-0">
+        ${isBoard ? `<button data-cycle-status="${t.id}" class="btn-util px-1.5 py-0.5 text-[10px] lg:hidden" title="Move column">Move →</button>` : ''}
         ${!t.completed ? `<button data-focus-todo="${t.id}" class="btn-icon p-1.5" title="Start focus timer">${ICONS.timer}</button>` : ''}
         <button data-edit-todo="${t.id}" class="btn-icon p-1.5" title="Edit">${ICONS.edit}</button>
         <button data-del-todo="${t.id}" class="btn-icon btn-icon-danger p-1.5" title="Delete">${ICONS.trash}</button>
@@ -973,8 +1428,8 @@ function renderToday() {
       </form>
 
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex gap-1.5">
-          ${[['all', 'All'], ['active', 'Active'], ['done', 'Done'], ['critical', 'Urgent']].map(([id, l]) => `
+        <div class="flex gap-1.5 flex-wrap">
+          ${[['all', 'All'], ['today', 'Today'], ['overdue', 'Overdue'], ['upcoming', 'Upcoming'], ['active', 'Active'], ['done', 'Done'], ['critical', 'Urgent']].map(([id, l]) => `
             <button data-todo-filter="${id}" class="px-2.5 py-1 rounded-md text-xs cursor-pointer border ${todoFilter === id ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'border-[var(--border)] text-[var(--text-muted)]'}">${l}</button>
           `).join('')}
         </div>
@@ -1120,6 +1575,7 @@ function renderHabits() {
               <button id="hab-next" class="btn-icon p-1.5">${ICONS.next}</button>
             </div>
             ${habitWeekOffset !== 0 ? `<button id="hab-today" class="btn-secondary px-2.5 py-1.5 text-xs">This week</button>` : ''}
+            <button id="btn-freeze-today" class="${(state.meta?.freezeDates || []).includes(todayKey) ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5 text-xs" title="Freeze streak for sick/travel day">${(state.meta?.freezeDates || []).includes(todayKey) ? 'Day Frozen' : 'Freeze Day'}</button>
             <button id="btn-new-habit" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add habit</button>
           </div>
         </div>
@@ -1159,6 +1615,9 @@ function renderHabits() {
                   </td>
                   <td class="py-2 pr-3 rounded-r-lg text-right">
                     <div class="inline-flex items-center gap-0.5">
+                      <button data-move-habit="${h.id}" data-dir="-1" class="btn-icon p-1 text-[10px]" title="Move up">↑</button>
+                      <button data-move-habit="${h.id}" data-dir="1" class="btn-icon p-1 text-[10px]" title="Move down">↓</button>
+                      <button data-pause-habit="${h.id}" class="btn-util px-1.5 py-0.5 text-[10px]" title="Pause/Resume habit">${h.paused ? 'Resume' : 'Pause'}</button>
                       <button data-log-habit="${h.id}" data-log-date="${todayKey}" class="btn-secondary px-2 py-1 text-[11px]">Log</button>
                       <button data-edit-habit="${h.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
                       <button data-del-habit="${h.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
@@ -1174,18 +1633,98 @@ function renderHabits() {
   `;
 }
 
-// ---------- VIEW: GOALS (Dedicated Run Log, Book Shelf & Milestones!) ----------
+// ---------- VIEW: GOALS (Cards OR Interactive Radial Mind-Map!) ----------
+function renderGoalsMindMap() {
+  const cx = 420, cy = 250, rOrbit = 148;
+  const goals = state.goals || [];
+  const totalPct = goals.length
+    ? Math.round(goals.reduce((s, g) => s + Math.min(100, (Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100), 0) / goals.length)
+    : 0;
+
+  return `
+    <div class="panel p-4 overflow-x-auto scroll-thin">
+      <div class="flex items-center justify-between mb-2">
+        <p class="mono text-[11px] text-[var(--text-dim)]">Click any goal node to inspect or edit progress</p>
+        <span class="chip" style="color:var(--amber);border-color:var(--amber-line);">${totalPct}% Mission Avg</span>
+      </div>
+      <svg viewBox="0 0 840 500" class="w-full max-w-[920px] mx-auto block" role="img" aria-label="2027 Goals Radial Mind-Map">
+        <defs>
+          <radialGradient id="mmHubGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="rgba(244,196,48,0.40)" />
+            <stop offset="100%" stop-color="rgba(244,196,48,0)" />
+          </radialGradient>
+        </defs>
+        <circle cx="${cx}" cy="${cy}" r="115" fill="url(#mmHubGlow)" />
+        <circle cx="${cx}" cy="${cy}" r="${rOrbit}" fill="none" stroke="rgba(244,196,48,0.14)" stroke-dasharray="4 6" />
+        ${goals.map((g, i) => {
+          const angle = (-Math.PI / 2) + (i * (2 * Math.PI / Math.max(1, goals.length)));
+          const gx = cx + Math.cos(angle) * rOrbit;
+          const gy = cy + Math.sin(angle) * rOrbit;
+          const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
+          const circ = 2 * Math.PI * 40;
+          const dashOff = circ - (pct / 100) * circ;
+          const col = pct >= 100 ? '#4ade80' : '#f4c430';
+          const shortTitle = g.title.length > 22 ? `${g.title.slice(0, 20)}…` : g.title;
+          const msList = (g.milestones || []).slice(0, 2);
+          const isTop = Math.sin(angle) < -0.5;
+          const isRight = Math.cos(angle) >= 0;
+          return `
+            <line x1="${cx}" y1="${cy}" x2="${gx}" y2="${gy}" stroke="${col}" stroke-opacity="0.40" stroke-width="1.5" stroke-dasharray="4 4" />
+            <g class="mindmap-node" data-edit-goal="${g.id}" transform="translate(${gx},${gy})">
+              <circle r="46" fill="rgba(13,15,20,0.97)" stroke="rgba(255,255,255,0.10)" stroke-width="1" />
+              <circle r="40" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="4.5" />
+              <circle r="40" fill="none" stroke="${col}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${dashOff}" transform="rotate(-90)" />
+              <text y="-2" text-anchor="middle" fill="${col}" font-family="Bodoni Moda, Georgia, serif" font-weight="700" font-size="16">${pct}%</text>
+              <text y="14" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="8.5">${esc(`${g.current}/${g.target}`)}</text>
+              <text y="62" text-anchor="middle" fill="#f8fafc" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="11.5">${esc(shortTitle)}</text>
+              <text y="76" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9">${esc(g.category || 'Goal')}</text>
+            </g>
+            ${msList.map((m, mi) => {
+              const mx = isTop ? (gx + (mi === 0 ? -136 : 136)) : (gx + (isRight ? 132 : -132));
+              const my = isTop ? (gy - 16) : (gy - 18 + mi * 34);
+              const mShort = m.title.length > 19 ? `${m.title.slice(0, 17)}…` : m.title;
+              const lx1 = isTop ? (gx + (mi === 0 ? -46 : 46)) : (gx + (isRight ? 46 : -46));
+              const lx2 = isTop ? (mx + (mi === 0 ? 64 : -64)) : (mx + (isRight ? -64 : 64));
+              return `
+                <line x1="${lx1}" y1="${gy}" x2="${lx2}" y2="${my}" stroke="${m.done ? 'rgba(74,222,128,0.45)' : 'rgba(148,163,184,0.32)'}" stroke-width="1" />
+                <g class="mm-ms-pill" data-toggle-ms="${g.id}" data-ms-id="${m.id}">
+                  <title>${esc(m.title)} (click to toggle)</title>
+                  <rect x="${mx - 64}" y="${my - 12}" width="128" height="24" rx="6" fill="rgba(15,17,22,0.96)" stroke="${m.done ? '#4ade80' : 'rgba(148,163,184,0.32)'}" />
+                  <text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="${m.done ? '#4ade80' : '#cbd5e1'}" font-family="JetBrains Mono, monospace" font-size="9">${esc(m.done ? '✓ ' : '')}${esc(mShort)}</text>
+                </g>
+              `;
+            }).join('')}
+          `;
+        }).join('')}
+        <g transform="translate(${cx},${cy})">
+          <circle r="54" fill="rgba(13,15,20,0.98)" stroke="#f4c430" stroke-width="2" />
+          <text y="-7" text-anchor="middle" fill="#f4c430" font-family="JetBrains Mono, monospace" font-size="9" letter-spacing="2">2027</text>
+          <text y="10" text-anchor="middle" fill="#f8fafc" font-family="Bodoni Moda, Georgia, serif" font-weight="700" font-size="15">MISSION</text>
+          <text y="26" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9">${goals.length} GOALS</text>
+        </g>
+      </svg>
+    </div>
+  `;
+}
+
 function renderGoals() {
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-semibold">2027 goals</h2>
-          <p class="text-xs text-[var(--text-muted)]">Dedicated mileage log, book shelf, and launch milestones.</p>
+          <p class="text-xs text-[var(--text-muted)]">Dedicated mileage log, book shelf, launch milestones & radial mind-map.</p>
         </div>
-        <button id="btn-new-goal" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add goal</button>
+        <div class="flex items-center gap-2">
+          <div class="mode-bar">
+            <button data-goals-view="cards" class="btn-mode ${goalsView === 'cards' ? 'active' : ''}">Cards</button>
+            <button data-goals-view="map" class="btn-mode ${goalsView === 'map' ? 'active' : ''}">Mind-Map</button>
+          </div>
+          <button id="btn-new-goal" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add goal</button>
+        </div>
       </div>
 
+      ${goalsView === 'map' ? renderGoalsMindMap() : `
       <div class="grid grid-cols-1 gap-4">
         ${state.goals.map((g) => {
           const target = Math.max(1, Number(g.target || 1));
@@ -1300,7 +1839,7 @@ function renderGoals() {
             </article>
           `;
         }).join('')}
-      </div>
+      </div>`}
     </div>
   `;
 }
@@ -1481,17 +2020,56 @@ function renderGroceries() {
   `;
 }
 
-// ---------- Focus Timer ----------
-function stopFocus() { if (focus.timer) { clearInterval(focus.timer); focus.timer = null; } }
-function startFocus(todoId = null) {
+// ---------- Background-Accurate Focus Timer (Date.now() + localStorage persisted) ----------
+const FOCUS_STORE_KEY = 'batcomputer_focus_state_v1';
+function saveFocusState() {
+  try {
+    localStorage.setItem(FOCUS_STORE_KEY, JSON.stringify({
+      open: focus.open, minimized: focus.minimized, running: focus.running,
+      mode: focus.mode, durationSec: focus.durationSec, remainingSec: focus.remainingSec,
+      todoId: focus.todoId, endAt: focus.endAt || 0
+    }));
+  } catch (_) {}
+}
+function loadFocusState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(FOCUS_STORE_KEY) || 'null');
+    if (!s) return;
+    focus.open = !!s.open; focus.minimized = !!s.minimized;
+    focus.mode = FOCUS_MODES[s.mode] ? s.mode : 'focus25';
+    focus.durationSec = Number(s.durationSec) || FOCUS_MODES[focus.mode].mins * 60;
+    focus.todoId = s.todoId || null;
+    if (s.running && s.endAt > Date.now()) {
+      focus.endAt = s.endAt;
+      focus.remainingSec = Math.max(1, Math.ceil((s.endAt - Date.now()) / 1000));
+      focus.running = false;
+      startFocus(focus.todoId, true);
+    } else {
+      focus.remainingSec = Math.max(0, Number(s.remainingSec) || focus.durationSec);
+      focus.running = false;
+    }
+  } catch (_) {}
+}
+function stopFocus() {
+  if (focus.timer) { clearInterval(focus.timer); focus.timer = null; }
+  focus.endAt = 0;
+  saveFocusState();
+}
+function startFocus(todoId = null, resuming = false) {
   focus.open = true; focus.minimized = false;
   if (todoId !== null) focus.todoId = todoId;
   if (!focus.running) {
     focus.running = true;
+    focus.endAt = resuming && focus.endAt > Date.now() ? focus.endAt : Date.now() + focus.remainingSec * 1000;
+    saveFocusState();
     focus.timer = setInterval(async () => {
-      if (focus.remainingSec > 0) { focus.remainingSec -= 1; renderFocus(); }
-      else {
+      const left = Math.max(0, Math.ceil((focus.endAt - Date.now()) / 1000));
+      focus.remainingSec = left;
+      if (left > 0) {
+        renderFocus();
+      } else {
         stopFocus(); focus.running = false;
+        caveAudio.focusComplete();
         if (focus.mode === 'focus25' || focus.mode === 'deep50') {
           const mins = FOCUS_MODES[focus.mode].mins;
           state.meta = { ...(state.meta || {}), totalFocusMinutes: Number(state.meta?.totalFocusMinutes || 0) + mins, focusSessions: Number(state.meta?.focusSessions || 0) + 1 };
@@ -1501,11 +2079,16 @@ function startFocus(todoId = null) {
           }
           await sync.send('PATCH', '/api/meta', { totalFocusMinutes: state.meta.totalFocusMinutes, focusSessions: state.meta.focusSessions }, state);
           toast(`Focus complete (+${mins} min)`, { tone: 'ok' });
+          if (state.meta?.remindersEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification('Batcomputer — Focus Complete', { body: `+${mins} min logged.` });
+          }
           render();
         } else toast('Break complete.');
-        focus.remainingSec = focus.durationSec; renderFocus();
+        focus.remainingSec = focus.durationSec;
+        saveFocusState();
+        renderFocus();
       }
-    }, 1000);
+    }, 500);
   }
   renderFocus();
 }
@@ -1852,6 +2435,7 @@ function renderPhysique() {
               <button data-anat-view="${v}" class="btn-mode ${anatomyView === v ? 'active' : ''}">${l}</button>
             `).join('')}
           </div>
+          <div class="h-5 w-px bg-[var(--line)] hidden sm:block"></div>
           <div class="mode-bar">
             ${[['all', 'All'], ['muscle', 'Muscle'], ['neural', 'Mind'], ['cardio', 'Cardio']].map(([m, l]) => `
               <button data-anat-layer="${m}" class="btn-mode ${anatomyLayer === m ? 'active' : ''}">${l}</button>
@@ -1875,35 +2459,653 @@ function renderPhysique() {
   `;
 }
 
-// Unified Tasks Hub (Tasks | Calendar)
-function renderTasksHub() {
-  return `
-    <div class="space-y-4 fade-in">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <h1 class="display text-2xl font-bold text-[var(--text)]">Tasks</h1>
-        <div class="mode-bar">
-          <button data-tasks-mode="tasks" class="btn-mode ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
-          <button data-tasks-mode="calendar" class="btn-mode ${tasksMode === 'calendar' ? 'active' : ''}">Calendar</button>
-        </div>
+// ---------- NEW: Schedule (Day + Multi-Day Drag-Drop Week), Brain-Dump Auto-Sorter, Notes, Insights, Year Heatmap & Mind-Map ----------
+function parseTimeToMin(raw) {
+  const m = String(raw || '').match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (!m) return null;
+  let hh = Number(m[1]);
+  const mm = Number(m[2] || 0);
+  const ap = (m[3] || '').toLowerCase();
+  if (!ap && !m[2]) return null;
+  if (ap === 'pm' && hh < 12) hh += 12;
+  if (ap === 'am' && hh === 12) hh = 0;
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function fmtMin(min) {
+  const h = Math.floor(min / 60) % 24;
+  const m = min % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function schedCatClass(cat) {
+  const c = String(cat || '').toLowerCase();
+  if (/health|gym|run|workout/.test(c)) return 'cat-health';
+  if (/read|book|study|learn/.test(c)) return 'cat-reading';
+  if (/admin|errand|meeting|call/.test(c)) return 'cat-admin';
+  return '';
+}
+
+function inferSchedCat(text) {
+  const s = text.toLowerCase();
+  if (/gym|run|workout|stretch|walk|yoga|cardio/.test(s)) return 'Health';
+  if (/read|book|study|course|paper/.test(s)) return 'Reading';
+  if (/call|zoom|meet|email|admin|bill|tax|dentist/.test(s)) return 'Admin';
+  return 'Deep Work';
+}
+
+function getBlocksForDate(dk) {
+  const map = state.meta?.timeBlocks || {};
+  return Array.isArray(map[dk]) ? map[dk] : [];
+}
+
+function setBlocksForDate(dk, list) {
+  const map = { ...(state.meta?.timeBlocks || {}) };
+  if (list.length) map[dk] = list;
+  else delete map[dk];
+  state.meta = { ...(state.meta || {}), timeBlocks: map };
+}
+
+function nextRecurringDate(fromKey, rec) {
+  const base = fromKey ? parseIso(fromKey) : new Date();
+  let dt = addDays(base, rec === 'weekly' ? 7 : 1);
+  if (rec === 'weekdays') {
+    while (dt.getDay() === 0 || dt.getDay() === 6) dt = addDays(dt, 1);
+  }
+  return isoDate(dt);
+}
+
+async function maybeRespawnRecurring(todo) {
+  const rec = todo.recurrence || 'none';
+  if (!todo.completed || rec === 'none') return;
+  const nextDue = nextRecurringDate(todo.dueDate || isoDate(new Date()), rec);
+  const exists = state.todos.some((x) => !x.completed && x.id !== todo.id && x.title === todo.title && x.recurrence === rec && x.dueDate === nextDue);
+  if (exists) return;
+  const clone = {
+    id: uid('todo'),
+    title: todo.title,
+    category: todo.category || 'Life',
+    priority: todo.priority || 'standard',
+    status: 'todo',
+    recurrence: rec,
+    dueDate: nextDue,
+    dueTime: todo.dueTime || '',
+    completed: false,
+    focusMins: 0,
+    estMins: Number(todo.estMins || 0),
+    subtasks: (todo.subtasks || []).map((s) => ({ id: uid('st'), text: s.text, done: false })),
+    notes: todo.notes || '',
+    createdAt: isoDate(new Date())
+  };
+  state.todos.unshift(clone);
+  await sync.send('POST', '/api/todos', clone, state);
+  toast(`Next "${clone.title}" scheduled for ${nextDue}`, { tone: 'ok' });
+}
+
+async function sortBrainDump(raw) {
+  const items = parseBrainDump(raw, { now: new Date(), goals: state.goals });
+  if (!items.length) return;
+  const todayKey = isoDate(new Date());
+  const counts = { tasks: 0, blocks: 0, groceries: 0, notes: 0, habits: 0 };
+  let metaDirty = false;
+  const notesList = [...(state.meta?.quickNotes || [])];
+
+  for (const it of items) {
+    if (it.kind === 'note') {
+      notesList.unshift({ id: uid('note'), title: it.title, body: it.body, tag: it.tag, pinned: false, updatedAt: new Date().toISOString() });
+      counts.notes += 1; metaDirty = true;
+    } else if (it.kind === 'grocery') {
+      const gDoc = { id: uid('groc'), name: it.name, qty: '', category: it.category, checked: false };
+      state.groceries.unshift(gDoc);
+      await sync.send('POST', '/api/groceries', gDoc, state);
+      counts.groceries += 1;
+    } else if (it.kind === 'habit') {
+      const rx = it.habitKey === 'water' ? /water/i : it.habitKey === 'gym' ? /gym/i : it.habitKey === 'read' ? /read/i : /sleep/i;
+      const h = state.habits.find((x) => rx.test(x.name));
+      if (h) {
+        h.logs = h.logs || {};
+        const step = it.value !== null ? it.value : Number(h.step || 1);
+        h.logs[todayKey] = it.value !== null ? Math.max(step, Number(h.logs[todayKey] || 0)) : Number((Number(h.logs[todayKey] || 0) + step).toFixed(2));
+        await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
+        counts.habits += 1;
+      }
+    } else if (it.kind === 'block') {
+      const list = [...getBlocksForDate(it.date)];
+      list.push({ id: uid('blk'), title: it.title, startMin: it.startMin, durationMins: it.durationMins, category: it.category, todoId: '', habitId: '', done: false });
+      setBlocksForDate(it.date, list);
+      counts.blocks += 1; metaDirty = true;
+    } else if (it.kind === 'task') {
+      const tDoc = { id: uid('todo'), title: it.title, category: it.category, priority: it.priority, status: 'todo', recurrence: it.recurrence, dueDate: it.dueDate, dueTime: '', completed: false, focusMins: 0, estMins: it.estMins || 0, goalId: it.goalId || '', subtasks: [], notes: 'Sorted from Clear Your Head', createdAt: todayKey };
+      state.todos.unshift(tDoc);
+      await sync.send('POST', '/api/todos', tDoc, state);
+      counts.tasks += 1;
+    }
+  }
+
+  if (metaDirty) {
+    state.meta.quickNotes = notesList.slice(0, 120);
+    await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks || {}, quickNotes: state.meta.quickNotes }, state);
+  }
+  const bits = [];
+  if (counts.tasks) bits.push(`${counts.tasks} task${counts.tasks > 1 ? 's' : ''}`);
+  if (counts.blocks) bits.push(`${counts.blocks} scheduled block${counts.blocks > 1 ? 's' : ''}`);
+  if (counts.groceries) bits.push(`${counts.groceries} grocer${counts.groceries > 1 ? 'ies' : 'y'}`);
+  if (counts.notes) bits.push(`${counts.notes} note${counts.notes > 1 ? 's' : ''}`);
+  if (counts.habits) bits.push(`${counts.habits} habit log${counts.habits > 1 ? 's' : ''}`);
+  lastSortSummary = bits.length ? `Sorted → ${bits.join(' · ')}` : '';
+  caveAudio.confirm();
+  render();
+  toast(lastSortSummary || 'Sorted', { tone: 'ok' });
+}
+
+function openTimeBlockModal(dateKey, presetStartMin = 540, ex = null) {
+  const startMin = ex ? Number(ex.startMin) : Number(presetStartMin);
+  openModal({
+    title: ex ? `Edit Block — ${dateKey}` : `Schedule Block — ${dateKey}`,
+    submitLabel: ex ? 'Save Block' : 'Add Block',
+    maxWidth: 'max-w-sm',
+    bodyHtml: `
+      <label class="block text-xs text-[var(--text-muted)]">Title<input name="title" required value="${esc(ex?.title || '')}" placeholder="e.g. Deep work — API ship" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block text-xs text-[var(--text-muted)]">Date<input name="date" type="date" required value="${esc(dateKey)}" class="field w-full px-2 py-2 text-xs mt-1" /></label>
+        <label class="block text-xs text-[var(--text-muted)]">Category<select name="category" class="field w-full px-2 py-2 text-xs mt-1">${['Deep Work', 'Health', 'Reading', 'Admin', 'Personal'].map((c) => `<option ${(ex?.category || 'Deep Work') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
       </div>
-      ${tasksMode === 'calendar' ? renderCalendar() : renderToday()}
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block text-xs text-[var(--text-muted)]">Start Time<select name="startMin" class="field w-full px-2 py-2 text-xs mono mt-1">${Array.from({ length: 36 }, (_, i) => 360 + i * 30).map((m) => `<option value="${m}" ${m === startMin ? 'selected' : ''}>${fmtMin(m)}</option>`).join('')}</select></label>
+        <label class="block text-xs text-[var(--text-muted)]">Duration<select name="durationMins" class="field w-full px-2 py-2 text-xs mono mt-1">${[15, 30, 45, 60, 90, 120, 180].map((d) => `<option value="${d}" ${(ex?.durationMins || 60) === d ? 'selected' : ''}>${d} min</option>`).join('')}</select></label>
+      </div>
+      ${ex ? `<div class="flex items-center justify-between pt-2 border-t border-[var(--line-soft)]">
+        <label class="inline-flex items-center gap-2 text-xs text-[var(--text-sec)] cursor-pointer"><input type="checkbox" name="done" ${ex.done ? 'checked' : ''} /> Mark complete</label>
+        <button type="button" id="blk-del-btn" class="mono text-[11px] text-[var(--crimson)] hover:underline cursor-pointer">Delete block</button>
+      </div>` : ''}
+    `,
+    onSubmit: async (fd) => {
+      const targetDate = String(fd.get('date') || dateKey);
+      const blk = {
+        id: ex?.id || uid('blk'),
+        title: String(fd.get('title') || '').trim(),
+        startMin: Number(fd.get('startMin') || presetStartMin),
+        durationMins: Number(fd.get('durationMins') || 60),
+        category: String(fd.get('category') || 'Deep Work'),
+        todoId: ex?.todoId || '',
+        done: ex ? fd.get('done') === 'on' : false
+      };
+      if (!blk.title) return false;
+      if (ex) setBlocksForDate(dateKey, getBlocksForDate(dateKey).filter((x) => x.id !== ex.id));
+      setBlocksForDate(targetDate, [...getBlocksForDate(targetDate), blk]);
+      render();
+      await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+      toast(ex ? 'Block updated' : 'Block scheduled', { tone: 'ok' });
+    }
+  });
+  if (ex) {
+    document.getElementById('blk-del-btn')?.addEventListener('click', async () => {
+      setBlocksForDate(dateKey, getBlocksForDate(dateKey).filter((x) => x.id !== ex.id));
+      document.getElementById('modal-root').innerHTML = '';
+      render();
+      await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+      toast('Block removed');
+    });
+  }
+}
+
+function renderSchedule() {
+  const HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 06:00 -> 23:00
+  const HOUR_PX = 48;
+  const now = new Date();
+  const todayKey = isoDate(now);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const showNowLine = nowMin >= 360 && nowMin <= 1440;
+  const nowTopPx = ((nowMin - 360) / 60) * HOUR_PX;
+
+  const anchor = parseIso(scheduleDate);
+  const mon = getMonday(anchor);
+  const weekDays = Array.from({ length: 7 }, (_, i) => {
+    const dt = addDays(mon, i);
+    const key = isoDate(dt);
+    return { key, dt, label: dt.toLocaleDateString('en-US', { weekday: 'short' }), dayNum: dt.getDate(), isToday: key === todayKey };
+  });
+  const cols = scheduleView === 'week' ? weekDays : [{ key: scheduleDate, dt: anchor, label: anchor.toLocaleDateString('en-US', { weekday: 'long' }), dayNum: anchor.getDate(), isToday: scheduleDate === todayKey }];
+
+  const scheduledTodoIds = new Set();
+  Object.values(state.meta?.timeBlocks || {}).forEach((arr) => arr.forEach((b) => { if (b.todoId) scheduledTodoIds.add(b.todoId); }));
+  const unscheduled = state.todos.filter((t) => !t.completed && !scheduledTodoIds.has(t.id) && (!t.dueDate || t.dueDate <= todayKey)).slice(0, 8);
+  const dayBlocks = getBlocksForDate(scheduleDate);
+  const totalMins = cols.reduce((s, c) => s + getBlocksForDate(c.key).reduce((a, b) => a + Number(b.durationMins || 60), 0), 0);
+
+  return `
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 fade-in">
+      <section class="xl:col-span-9 panel p-4 space-y-3 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <div class="mode-bar">
+              <button data-sched-view="day" class="btn-mode ${scheduleView === 'day' ? 'active' : ''}">Day</button>
+              <button data-sched-view="week" class="btn-mode ${scheduleView === 'week' ? 'active' : ''}">Week</button>
+            </div>
+            <div class="flex items-center gap-1 panel-inset p-0.5">
+              <button id="sched-prev" class="btn-icon p-1">${ICONS.prev}</button>
+              <span class="mono text-xs px-2 whitespace-nowrap">${scheduleView === 'week' ? `${formatShortDate(weekDays[0].dt)} – ${formatShortDate(weekDays[6].dt)}` : formatShortDate(anchor)}</span>
+              <button id="sched-next" class="btn-icon p-1">${ICONS.next}</button>
+            </div>
+            <button id="sched-today" class="btn-secondary px-2.5 py-1 text-xs">Today</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="chip">${(totalMins / 60).toFixed(1)}h planned</span>
+            <button id="sched-add-btn" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1">${ICONS.plus} Block</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto scroll-thin">
+          <div style="min-width:${scheduleView === 'week' ? '640px' : '320px'};">
+            <div class="grid gap-0 border-b border-[var(--line)] pb-2 mb-0" style="grid-template-columns:44px repeat(${cols.length}, minmax(0,1fr));">
+              <div></div>
+              ${cols.map((c) => `
+                <button data-sched-day="${c.key}" class="text-center py-1 rounded cursor-pointer transition hover:bg-[var(--row-hover)] ${c.key === scheduleDate ? 'bg-[var(--amber-soft)]' : ''}">
+                  <div class="mono text-[10px] uppercase ${c.isToday ? 'text-[var(--amber)] font-bold' : 'text-[var(--text-dim)]'}">${c.label}</div>
+                  <div class="display text-sm font-bold ${c.isToday ? 'text-[var(--amber)]' : 'text-[var(--text)]'}">${c.dayNum}</div>
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="relative grid" style="grid-template-columns:44px repeat(${cols.length}, minmax(0,1fr));">
+              <div class="relative">
+                ${HOURS.map((h) => `<div style="height:${HOUR_PX}px;" class="mono text-[9.5px] text-[var(--text-dim)] pr-1.5 text-right pt-0.5">${String(h).padStart(2, '0')}:00</div>`).join('')}
+              </div>
+              ${cols.map((c) => {
+                const blks = getBlocksForDate(c.key);
+                return `<div class="relative border-l border-[var(--line-soft)]" style="height:${HOURS.length * HOUR_PX}px;">
+                  ${HOURS.map((h) => `<div class="sched-slot cursor-pointer" style="height:${HOUR_PX}px;" data-slot-date="${c.key}" data-slot-min="${h * 60}" title="Click to add block or drop a task"></div>`).join('')}
+                  ${c.isToday && showNowLine ? `<div class="sched-now-line" style="top:${nowTopPx}px;"></div>` : ''}
+                  ${layoutOverlapLanes(blks).map(({ block: b, col, cols: laneCount, conflict }) => {
+                    const topPx = Math.max(0, ((Number(b.startMin) - 360) / 60) * HOUR_PX);
+                    const hPx = Math.max(26, (Number(b.durationMins || 60) / 60) * HOUR_PX - 2);
+                    const wPct = 100 / laneCount;
+                    const leftPct = col * wPct;
+                    return `<div class="sched-block ${schedCatClass(b.category)} ${b.done ? 'done' : ''} ${conflict ? 'conflict' : ''}" draggable="true" data-drag-blk="${b.id}" data-drag-blk-date="${c.key}" data-edit-blk="${b.id}" data-edit-blk-date="${c.key}" style="top:${topPx}px;height:${hPx}px;left:calc(${leftPct}% + 2px);right:auto;width:calc(${wPct}% - 4px);" title="${conflict ? 'Time conflict — drag to resolve' : ''}">
+                      <div class="flex items-start justify-between gap-1">
+                        <span class="text-[11px] font-semibold leading-tight truncate">${conflict ? '⚠ ' : ''}${esc(b.title)}</span>
+                        <button type="button" data-toggle-blk="${b.id}" data-blk-date="${c.key}" class="shrink-0 w-3.5 h-3.5 rounded-[3px] border text-[9px] flex items-center justify-center ${b.done ? 'bg-[var(--amber)] border-[var(--amber)] text-[#090a0d]' : 'border-[var(--line-strong)]'}" title="Toggle complete">${b.done ? '✓' : ''}</button>
+                      </div>
+                      ${hPx >= 36 ? `<div class="mono text-[9.5px] text-[var(--text-sec)] mt-0.5">${fmtMin(b.startMin)} · ${b.durationMins}m</div>` : ''}
+                      <div class="sched-resize" data-resize-blk="${b.id}" data-resize-blk-date="${c.key}" title="Drag bottom edge to resize (15m snap)"></div>
+                    </div>`;
+                  }).join('')}
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="xl:col-span-3 panel p-4 space-y-3">
+        <div>
+          <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Unscheduled Tasks</h3>
+          <p class="mono text-[10px] text-[var(--text-dim)] mt-0.5">Drag onto any hour or click Slot.</p>
+        </div>
+        <div class="space-y-1.5 max-h-[540px] overflow-y-auto scroll-thin">
+          ${unscheduled.length ? unscheduled.map((t) => `
+            <div class="panel-inset p-2.5 flex items-start justify-between gap-2 draggable-card" draggable="true" data-drag-sched-todo="${t.id}">
+              <div class="min-w-0">
+                <p class="text-xs font-medium text-[var(--text)] leading-snug">${esc(t.title)}</p>
+                <p class="mono text-[10px] text-[var(--text-dim)] mt-0.5">${t.estMins ? `~${t.estMins}m · ` : ''}${esc(t.category || 'Life')}</p>
+              </div>
+              <button data-slot-todo="${t.id}" class="btn-habit-go px-2 py-1 text-[10px] shrink-0">Slot</button>
+            </div>
+          `).join('') : `<p class="mono text-xs text-[var(--text-dim)] py-4 text-center">All today’s tasks are scheduled.</p>`}
+        </div>
+        <div class="pt-3 border-t border-[var(--line-soft)] space-y-2">
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Templates → ${scheduleDate}</p>
+          <div class="flex flex-col gap-1">
+            ${(state.meta?.scheduleTemplates?.length ? state.meta.scheduleTemplates : DEFAULT_SCHED_TEMPLATES).map((tpl) => `
+              <button type="button" data-apply-tpl="${esc(tpl.id)}" class="btn-util px-2.5 py-1.5 text-[11px] justify-between w-full">
+                <span class="truncate">${esc(tpl.name)}</span>
+                <span class="mono text-[9.5px] text-[var(--text-dim)]">${tpl.blocks.length}b</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="pt-3 border-t border-[var(--line-soft)] space-y-1.5">
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Summary (${scheduleDate})</p>
+          <p class="text-xs text-[var(--text-sec)]">${dayBlocks.filter((b) => b.done).length}/${dayBlocks.length} blocks closed · ${(dayBlocks.reduce((s, b) => s + Number(b.durationMins || 60), 0) / 60).toFixed(1)}h blocked</p>
+        </div>
+      </aside>
     </div>
   `;
 }
 
-// Unified Progress Hub (Habits | Goals | Weekly Review)
-function renderProgressHub() {
+// Unified Tasks Hub — List & Board | Drag-Drop Schedule | Calendar | Victory Archive!
+function renderTasksHub() {
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <h1 class="display text-2xl font-bold text-[var(--text)]">Tasks</h1>
+        <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
+          <button data-tasks-mode="tasks" class="subtab-btn ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
+          <button data-tasks-mode="schedule" class="subtab-btn ${tasksMode === 'schedule' ? 'active' : ''}">Schedule</button>
+          <button data-tasks-mode="calendar" class="subtab-btn ${tasksMode === 'calendar' ? 'active' : ''}">Calendar</button>
+          <button data-tasks-mode="archive" class="subtab-btn ${tasksMode === 'archive' ? 'active' : ''}">Archive</button>
+        </div>
+      </div>
+      ${tasksMode === 'calendar' ? renderCalendar()
+        : tasksMode === 'schedule' ? renderSchedule()
+        : tasksMode === 'archive' ? renderArchiveView(state, esc, ICONS)
+        : renderToday()}
+    </div>
+  `;
+}
+
+// ---------- VIEW: QUICK NOTES & DAILY JOURNAL VAULT ----------
+function renderNotes() {
+  const tags = ['All', 'Idea', 'Journal', 'Book', 'Workout', 'Meeting'];
+  const all = [...(state.meta?.quickNotes || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const q = noteSearch.trim().toLowerCase();
+  const list = all.filter((n) => (noteFilterTag === 'All' || n.tag === noteFilterTag) && (!q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)));
+  if (!selectedNoteId || !list.some((n) => n.id === selectedNoteId)) selectedNoteId = list[0]?.id || null;
+  const active = list.find((n) => n.id === selectedNoteId) || null;
+  const journalEntries = Object.entries(state.meta?.dailyJournal || {}).sort(([a], [b]) => b.localeCompare(a)).slice(0, 7);
+
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 fade-in">
+      <section class="lg:col-span-4 panel p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">Notes Vault</h2>
+          <button id="btn-new-note" class="btn-primary px-2.5 py-1 text-xs flex items-center gap-1">${ICONS.plus} Note</button>
+        </div>
+        <input id="note-search" type="search" value="${esc(noteSearch)}" placeholder="Search notes..." class="field w-full px-3 py-1.5 text-xs" />
+        <div class="flex gap-1 flex-wrap">
+          ${tags.map((tg) => `<button data-note-tag="${tg}" class="px-2 py-0.5 rounded text-[10.5px] mono border cursor-pointer ${noteFilterTag === tg ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">${tg}</button>`).join('')}
+        </div>
+        <div class="space-y-1.5 max-h-[380px] overflow-y-auto scroll-thin">
+          ${list.length ? list.map((n) => `
+            <button data-sel-note="${n.id}" class="w-full text-left panel-inset p-2.5 space-y-1 cursor-pointer transition ${active?.id === n.id ? 'border-[var(--amber)] bg-[var(--amber-soft)]' : 'hover:border-[var(--line-strong)]'}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold truncate text-[var(--text)]">${n.pinned ? '📌 ' : ''}${esc(n.title || 'Untitled')}</span>
+                <span class="chip">${esc(n.tag)}</span>
+              </div>
+              <p class="text-[11px] text-[var(--text-dim)] truncate">${esc(n.body || 'Empty note')}</p>
+            </button>
+          `).join('') : `<p class="mono text-xs text-[var(--text-dim)] py-6 text-center">No notes yet. Click + Note or use Clear Your Head.</p>`}
+        </div>
+      </section>
+
+      <section class="lg:col-span-8 space-y-4">
+        <div class="panel p-5 space-y-3">
+          ${active ? `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <input id="note-title-in" value="${esc(active.title)}" placeholder="Note title..." class="flex-1 min-w-[180px] bg-transparent display text-lg font-bold text-[var(--text)] focus:outline-none" />
+              <div class="flex items-center gap-1.5">
+                <select id="note-tag-in" class="field px-2 py-1 text-xs">
+                  ${tags.slice(1).map((tg) => `<option ${active.tag === tg ? 'selected' : ''}>${tg}</option>`).join('')}
+                </select>
+                <button id="note-pin-btn" class="${active.pinned ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1 text-xs">${active.pinned ? 'Pinned' : 'Pin'}</button>
+                <button id="note-del-btn" class="btn-icon btn-icon-danger p-1.5" title="Delete note">${ICONS.trash}</button>
+              </div>
+            </div>
+            <textarea id="note-body-in" rows="9" placeholder="Write thoughts, book highlights, workout notes, or ideas..." class="field w-full p-3 text-sm leading-relaxed">${esc(active.body)}</textarea>
+            <div class="flex items-center justify-between mono text-[10.5px] text-[var(--text-dim)]">
+              <span id="note-save-status">Autosaves as you type</span>
+              <span>${esc((active.updatedAt || '').slice(0, 10))}</span>
+            </div>
+          ` : `<p class="mono text-xs text-[var(--text-dim)] py-12 text-center">Select a note or create a new one.</p>`}
+        </div>
+
+        <div class="panel p-4 space-y-2.5">
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Recent One-Line Journal Entries</p>
+          ${journalEntries.length ? journalEntries.map(([dk, txt]) => `
+            <div class="panel-inset px-3 py-2 flex items-start justify-between gap-3 text-xs">
+              <span class="mono text-[var(--amber)] shrink-0">${dk}</span>
+              <span class="text-[var(--text-sec)] flex-1">${esc(txt)}</span>
+            </div>
+          `).join('') : `<p class="mono text-xs text-[var(--text-dim)]">Log your first sentence on Command Center → One Line a Day.</p>`}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ---------- VIEW: WEEKLY INSIGHTS & GOAL PACE DASHBOARD ----------
+function renderInsights() {
+  const days = [];
+  const base = new Date();
+  const baseDay = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  for (let off = -6; off <= 0; off++) {
+    const dt = addDays(baseDay, off);
+    const dk = isoDate(dt);
+    const hits = state.habits.filter((h) => isHabitDone(h, dk)).length;
+    const pct = state.habits.length ? Math.round((hits / state.habits.length) * 100) : 0;
+    days.push({ dk, lbl: dt.toLocaleDateString('en-US', { weekday: 'short' }), hits, total: state.habits.length, pct });
+  }
+  const avgPct = days.length ? Math.round(days.reduce((s, d) => s + d.pct, 0) / days.length) : 0;
+  const bestDay = [...days].sort((a, b) => b.pct - a.pct)[0];
+  const worstDay = [...days].sort((a, b) => a.pct - b.pct)[0];
+  const focusHrs = (Number(state.meta?.totalFocusMinutes || 0) / 60).toFixed(1);
+  const closedCount = state.todos.filter((t) => t.completed).length;
+
+  const habitRates = state.habits.map((h) => {
+    const hits = days.filter((d) => isHabitDone(h, d.dk)).length;
+    return { h, hits, pct: Math.round((hits / 7) * 100) };
+  }).sort((a, b) => a.pct - b.pct);
+  const weakest = habitRates[0] || null;
+
+  const goalDiagnostics = state.goals.map((g) => {
+    const target = Math.max(1, Number(g.target || 1));
+    const cur = Number(g.current || 0);
+    const pct = Math.min(100, Math.round((cur / target) * 100));
+    const dLeft = g.deadline ? Math.max(1, daysUntil(g.deadline)) : 365;
+    const expectedPct = g.deadline ? Math.max(1, Math.min(100, Math.round(((365 - Math.min(365, dLeft)) / 365) * 100))) : 15;
+    const status = pct >= 100 ? 'Complete' : pct >= expectedPct + 5 ? 'Ahead' : pct >= expectedPct - 10 ? 'On Track' : 'Behind';
+    const col = status === 'Complete' || status === 'Ahead' ? 'var(--ok)' : status === 'On Track' ? 'var(--amber)' : 'var(--crimson)';
+    return { g, pct, expectedPct, status, col, dLeft };
+  });
+
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h1 class="display text-2xl font-bold text-[var(--text)]">Progress</h1>
-        <div class="mode-bar">
-          <button data-progress-mode="habits" class="btn-mode ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
-          <button data-progress-mode="goals" class="btn-mode ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
-          <button data-progress-mode="review" class="btn-mode ${progressMode === 'review' ? 'active' : ''}">Weekly Review</button>
+        <div>
+          <h2 class="text-base font-semibold">Weekly Insights & Goal Pace</h2>
+          <p class="text-xs text-[var(--text-muted)]">Honest 7-day execution metrics, weak links, and printable sheet.</p>
+        </div>
+        <button id="btn-print-plan" class="btn-secondary px-3 py-1.5 text-xs">Print Daily Plan</button>
+      </div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="panel p-4"><p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Focus Hours</p><p class="display text-2xl font-bold text-[var(--amber)] mt-1">${focusHrs}h</p><p class="mono text-[10px] text-[var(--text-dim)]">${Number(state.meta?.focusSessions || 0)} sessions</p></div>
+        <div class="panel p-4"><p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Tasks Closed</p><p class="display text-2xl font-bold text-[var(--text)] mt-1">${closedCount}</p><p class="mono text-[10px] text-[var(--text-dim)]">${state.todos.filter((t) => !t.completed).length} still open</p></div>
+        <div class="panel p-4"><p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Weekly Habit Rate</p><p class="display text-2xl font-bold ${avgPct >= 70 ? 'text-[var(--ok)]' : 'text-[var(--amber)]'} mt-1">${avgPct}%</p><p class="mono text-[10px] text-[var(--text-dim)]">Last 7 days</p></div>
+        <div class="panel p-4"><p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Best / Weakest</p><p class="display text-lg font-bold text-[var(--text)] mt-1.5">${bestDay?.lbl || '—'} (${bestDay?.pct || 0}%) <span class="text-[var(--text-dim)]">/</span> <span class="text-[var(--crimson)]">${worstDay?.lbl || '—'}</span></p><p class="mono text-[10px] text-[var(--text-dim)]">Click bars to backfill</p></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section class="lg:col-span-7 panel p-4 space-y-3">
+          <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">7-Day Execution Chart</h3>
+          <svg viewBox="0 0 420 155" class="w-full h-[155px] block">
+            ${days.map((d, i) => {
+              const x = 18 + i * 56;
+              const barH = Math.max(4, Math.round((d.pct / 100) * 105));
+              const y = 122 - barH;
+              const col = d.pct >= 80 ? '#4ade80' : d.pct >= 40 ? '#f4c430' : 'rgba(229,83,83,0.75)';
+              return `<g data-open-day="${d.dk}" style="cursor:pointer;">
+                <rect x="${x}" y="17" width="36" height="105" rx="6" fill="rgba(255,255,255,0.04)" />
+                <rect x="${x}" y="${y}" width="36" height="${barH}" rx="6" fill="${col}" />
+                <text x="${x + 18}" y="${y - 4}" text-anchor="middle" fill="#cbd5e1" font-family="JetBrains Mono, monospace" font-size="9">${d.pct}%</text>
+                <text x="${x + 18}" y="142" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">${d.lbl}</text>
+              </g>`;
+            }).join('')}
+          </svg>
+        </section>
+
+        <section class="lg:col-span-5 panel p-4 space-y-3">
+          <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Weakest Habit Spotter</h3>
+          ${weakest ? `
+            <div class="panel-inset p-3.5 space-y-1.5" style="border-left:2.5px solid var(--crimson);">
+              <p class="text-sm font-semibold text-[var(--text)]">${esc(weakest.h.name)}</p>
+              <p class="mono text-xs text-[var(--crimson)]">${weakest.hits}/7 days hit (${weakest.pct}%)</p>
+              <p class="text-xs text-[var(--text-sec)]">Drop to its minimum floor today instead of skipping — protect the chain.</p>
+              <button data-floor-habit="${weakest.h.id}" class="btn-rescue px-3 py-1.5 mt-1">Apply Floor Now</button>
+            </div>
+          ` : `<p class="mono text-xs text-[var(--text-dim)]">No habits tracked yet.</p>`}
+          <div class="space-y-1.5 pt-1">
+            ${habitRates.map((r) => `
+              <div class="flex items-center justify-between text-xs gap-2">
+                <span class="text-[var(--text-sec)]">${esc(r.h.name)}</span>
+                <div class="flex items-center gap-2 flex-1 max-w-[160px]">
+                  <div class="bar-track flex-1"><div class="bar-fill" style="width:${r.pct}%;background:${r.pct >= 70 ? 'var(--ok)' : r.pct >= 40 ? 'var(--amber)' : 'var(--crimson)'};"></div></div>
+                  <span class="mono text-[10px] w-8 text-right">${r.pct}%</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      </div>
+
+      <section class="panel p-4 space-y-3">
+        <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">2027 Goal Pace Diagnostics</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          ${goalDiagnostics.map((d) => `
+            <div class="panel-inset p-3.5 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <span class="text-sm font-semibold text-[var(--text)] leading-snug">${esc(d.g.title)}</span>
+                <span class="chip shrink-0" style="color:${d.col};border-color:${d.col};">${d.status}</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${d.pct}%;background:${d.col};"></div></div>
+              <p class="mono text-[10.5px] text-[var(--text-dim)]">${d.g.current}/${d.g.target} ${esc(d.g.unit || '')} · ${d.pct}% (${d.dLeft}d left)</p>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+
+      ${(() => {
+        const corrs = computeCorrelations(state, isHabitDone);
+        const digest = computeWeeklyDigest(state, isHabitDone);
+        const hasKey = Boolean(getStoredAiKey());
+        return `
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section class="lg:col-span-6 panel p-4 space-y-3">
+              <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Habit ↔ Mood Correlations</h3>
+              <div class="space-y-2">
+                ${corrs.map((c) => `
+                  <div class="panel-inset p-3 space-y-1">
+                    <span class="mono text-[10px] uppercase tracking-wider text-[var(--amber)]">${esc(c.label)}</span>
+                    <p class="text-xs text-[var(--text-sec)] leading-relaxed">${esc(c.text)}</p>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+            <section class="lg:col-span-6 panel p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Weekly Strategy Digest</h3>
+                <div class="flex items-center gap-1.5">
+                  <button id="btn-ai-key" class="btn-util px-2 py-1 text-[10px]">${hasKey ? 'Key Set' : 'AI Key'}</button>
+                  <button id="btn-ai-coach" class="btn-habit-go px-2.5 py-1 text-[10.5px]" ${aiDigestBusy ? 'disabled' : ''}>${aiDigestBusy ? 'Thinking…' : 'AI Debrief'}</button>
+                </div>
+              </div>
+              <p class="text-xs font-semibold text-[var(--text)]">${esc(digest.headline)}</p>
+              <ul class="space-y-1.5 text-xs text-[var(--text-sec)]">
+                ${digest.orders.map((o) => `<li class="panel-inset px-3 py-2">→ ${esc(o)}</li>`).join('')}
+              </ul>
+              ${aiDigestText ? `<div class="panel-inset p-3 text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap" style="border-left:2.5px solid var(--amber);">${esc(aiDigestText)}</div>` : ''}
+            </section>
+          </div>
+        `;
+      })()}
+    </div>
+  `;
+}
+
+// ---------- VIEW: FULL 365-DAY YEAR HEATMAP (Reels 1, 2 & 3!) ----------
+function renderYearHeatmap() {
+  const year = heatmapYear;
+  const start = new Date(year, 0, 1);
+  const end = new Date(year, 11, 31);
+  const todayKey = isoDate(new Date());
+  const firstDow = start.getDay(); // 0=Sun
+  const cells = [];
+  for (let p = 0; p < firstDow; p++) cells.push({ pad: true });
+  let daysHit = 0, perfectDays = 0, totalDays = 0;
+  for (let dt = new Date(start); dt <= end; dt = addDays(dt, 1)) {
+    const dk = isoDate(dt);
+    const hits = state.habits.filter((h) => isHabitDone(h, dk)).length;
+    const total = Math.max(1, state.habits.length);
+    const ratio = hits / total;
+    if (hits > 0) daysHit += 1;
+    if (hits >= state.habits.length && state.habits.length > 0) perfectDays += 1;
+    totalDays += 1;
+    cells.push({ pad: false, dk, label: formatShortDate(dt), hits, total: state.habits.length, ratio, isToday: dk === todayKey });
+  }
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold">${year} — One Square Per Day</h2>
+          <p class="text-xs text-[var(--text-muted)]">Click any square to inspect or log that day.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="mode-bar">
+            <button data-hm-year="2026" class="btn-mode ${year === 2026 ? 'active' : ''}">2026</button>
+            <button data-hm-year="2027" class="btn-mode ${year === 2027 ? 'active' : ''}">2027</button>
+          </div>
+          <span class="chip" style="color:var(--amber);border-color:var(--amber-line);">${daysHit}/${totalDays} active</span>
+          <span class="chip" style="color:var(--ok);border-color:var(--ok);">${perfectDays} perfect</span>
         </div>
       </div>
-      ${progressMode === 'goals' ? renderGoals() : progressMode === 'review' ? renderReview() : renderHabits()}
+
+      <section class="panel p-5 space-y-3">
+        <div class="year-hm-wrap scroll-thin pb-1">
+          <div class="year-hm-inner space-y-2">
+            <div class="year-hm-months mono text-[10px] text-[var(--text-dim)]">
+              ${months.map((m) => `<span>${m}</span>`).join('')}
+            </div>
+            <div class="year-hm-grid">
+              ${cells.map((c) => {
+                if (c.pad) return `<span class="w-full aspect-square"></span>`;
+                const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.28)' : c.ratio < 1 ? 'rgba(244,196,48,0.62)' : 'var(--amber)';
+                return `<button type="button" data-open-day="${c.dk}" class="year-hm-cell ${c.isToday ? 'today' : ''}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-[var(--line-soft)] mono text-[10px] text-[var(--text-dim)]">
+          <span>Every completed day lights up gold. Zero excuses.</span>
+          <div class="flex items-center gap-1.5">
+            <span>Less</span>
+            <span class="year-hm-cell !w-[11px] !h-[11px]" style="background:var(--card-soft);"></span>
+            <span class="year-hm-cell !w-[11px] !h-[11px]" style="background:rgba(244,196,48,0.28);"></span>
+            <span class="year-hm-cell !w-[11px] !h-[11px]" style="background:rgba(244,196,48,0.62);"></span>
+            <span class="year-hm-cell !w-[11px] !h-[11px]" style="background:var(--amber);"></span>
+            <span>More</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// Unified Progress Hub — Habits | Goals | Review | Notes | Insights | Year | Finance!
+function renderProgressHub() {
+  return `
+    <div class="space-y-4 fade-in">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <h1 class="display text-2xl font-bold text-[var(--text)]">Progress</h1>
+        <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
+          <button data-progress-mode="habits" class="subtab-btn ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
+          <button data-progress-mode="goals" class="subtab-btn ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
+          <button data-progress-mode="review" class="subtab-btn ${progressMode === 'review' ? 'active' : ''}">Review</button>
+          <button data-progress-mode="notes" class="subtab-btn ${progressMode === 'notes' ? 'active' : ''}">Notes</button>
+          <button data-progress-mode="insights" class="subtab-btn ${progressMode === 'insights' ? 'active' : ''}">Insights</button>
+          <button data-progress-mode="year" class="subtab-btn ${progressMode === 'year' ? 'active' : ''}">Year</button>
+          <button data-progress-mode="finance" class="subtab-btn ${progressMode === 'finance' ? 'active' : ''}">Finance</button>
+        </div>
+      </div>
+      ${progressMode === 'goals' ? renderGoals()
+        : progressMode === 'review' ? renderReview()
+        : progressMode === 'notes' ? renderNotes()
+        : progressMode === 'insights' ? renderInsights()
+        : progressMode === 'year' ? renderYearHeatmap()
+        : progressMode === 'finance' ? renderFinanceView(state, isoDate(new Date()), esc, ICONS, svgRing)
+        : renderHabits()}
     </div>
   `;
 }
@@ -2028,11 +3230,19 @@ function getCommands() {
     { group: 'Go', label: 'Command Center', action: () => { activeTab = 'overview'; render(); } },
     { group: 'Go', label: 'Body & Mind Progress', action: () => { activeTab = 'physique'; render(); } },
     { group: 'Go', label: 'Tasks (List & Board)', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); } },
+    { group: 'Go', label: 'Daily & Week Schedule (Drag & Drop)', action: () => { activeTab = 'tasks'; tasksMode = 'schedule'; render(); } },
     { group: 'Go', label: 'Calendar', action: () => { activeTab = 'tasks'; tasksMode = 'calendar'; render(); } },
     { group: 'Go', label: 'Habits', action: () => { activeTab = 'progress'; progressMode = 'habits'; render(); } },
-    { group: 'Go', label: 'Goals (Runs & Books)', action: () => { activeTab = 'progress'; progressMode = 'goals'; render(); } },
+    { group: 'Go', label: 'Goals (Runs & Books)', action: () => { activeTab = 'progress'; progressMode = 'goals'; goalsView = 'cards'; render(); } },
+    { group: 'Go', label: 'Goals Radial Mind-Map', action: () => { activeTab = 'progress'; progressMode = 'goals'; goalsView = 'map'; render(); } },
     { group: 'Go', label: 'Weekly Review', action: () => { activeTab = 'progress'; progressMode = 'review'; render(); } },
+    { group: 'Go', label: 'Quick Notes & Journal Vault', action: () => { activeTab = 'progress'; progressMode = 'notes'; render(); } },
+    { group: 'Go', label: 'Weekly Insights & Goal Pace', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); } },
+    { group: 'Go', label: '2027 365-Day Year Heatmap', action: () => { activeTab = 'progress'; progressMode = 'year'; render(); } },
     { group: 'Go', label: 'Shopping List', action: () => { activeTab = 'groceries'; render(); } },
+    { group: 'Action', label: 'Toggle Browser Reminders (Alerts)', action: () => toggleReminders() },
+    { group: 'Action', label: 'Print Daily Plan', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); setTimeout(() => window.print(), 120); } },
+    { group: 'Action', label: 'View Daily Login Log (Check-In History)', action: () => openLoginLogModal() },
     { group: 'Action', label: 'Toggle Night Watch (Red-Light Stealth Mode)', action: () => toggleNightWatch() },
     { group: 'Action', label: 'Replay Batcomputer Boot Intro', action: () => playBootIntro(true) },
     { group: 'Action', label: 'Nightly Review', action: () => openNightlyAuditModal() },
@@ -2040,7 +3250,17 @@ function getCommands() {
     { group: 'Action', label: 'Start 25m focus timer', action: () => startFocus() },
     { group: 'Action', label: 'Undo last change (Ctrl+Z)', action: () => performUndo() },
     { group: 'Action', label: 'Switch theme', action: () => toggleTheme() },
+    { group: 'Action', label: 'Start Fresh (Clear Demo Data)', action: () => startFreshData() },
     { group: 'Action', label: 'Export JSON backup', action: () => exportBackup() },
+    ...state.todos.slice(0, 20).filter((t) => !t.completed).map((t) => ({
+      group: 'Task', label: t.title, action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; todoSearch = t.title.slice(0, 24); render(); }
+    })),
+    ...state.groceries.slice(0, 20).filter((g) => !g.checked).map((g) => ({
+      group: 'List', label: `Check off ${g.name}`, action: async () => { g.checked = true; render(); await sync.send('PATCH', `/api/groceries/${g.id}`, { checked: true }, state); toast(`Checked ${g.name}`, { tone: 'ok' }); }
+    })),
+    ...state.goals.map((g) => ({
+      group: 'Goal', label: `${g.title} (${g.current}/${g.target} ${g.unit || ''})`, action: () => { activeTab = 'progress'; progressMode = 'goals'; render(); }
+    })),
     ...state.habits.map((h) => {
       const isRead = /read/i.test(h.name);
       const step = isRead ? 10 : Number(h.step || 1);
@@ -2095,10 +3315,31 @@ function renderCmd() {
   document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => { const a = list[Number(b.dataset.cmd)]?.action; closeCmd(); if (a) a(); }; });
 }
 
+const chordHandler = createShortcutHandler({
+  isBlocked: () => cmdOpen || Boolean(document.getElementById('modal-root')?.innerHTML.trim()),
+  navigate: (tab, mode) => {
+    activeTab = tab;
+    if (tab === 'tasks' && mode) tasksMode = mode;
+    if (tab === 'progress' && mode) progressMode = mode;
+    render();
+  },
+  focusClearHead: () => {
+    activeTab = 'overview';
+    render();
+    setTimeout(() => document.getElementById('clear-head-input')?.focus(), 40);
+  }
+});
+window.addEventListener('keydown', chordHandler);
+
 window.addEventListener('keydown', (e) => {
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); cmdOpen ? closeCmd() : openCmd(); }
-  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) { e.preventDefault(); performUndo(); }
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); performUndo(); }
   else if (e.key === 'Escape' && holoFullscreen) { holoFullscreen = false; render(); }
+  else if (!typing && !cmdOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const map = { '1': 'overview', '2': 'physique', '3': 'tasks', '4': 'progress', '5': 'groceries' };
+    if (map[e.key]) { activeTab = map[e.key]; render(); }
+  }
 });
 
 // ---------- Shared Actions with Undo ----------
@@ -2114,6 +3355,15 @@ async function stepHabit(habitId, delta, dateKey = isoDate(new Date())) {
   });
   render();
   await sync.send('PATCH', `/api/habits/${h.id}`, { logs: h.logs }, state);
+  // Cross-module auto-link (#3): logging Reading pages bumps active book's currentPage
+  if (/read/i.test(h.name) && Number(delta) > 0) {
+    const bookGoal = state.goals.find((g) => g.kind === 'books' || /book/i.test(g.title));
+    const readingBk = (bookGoal?.books || []).find((b) => b.status === 'reading');
+    if (bookGoal && readingBk) {
+      readingBk.currentPage = Math.max(0, Number(readingBk.currentPage || 0) + Number(delta));
+      await sync.send('PATCH', `/api/goals/${bookGoal.id}`, { books: bookGoal.books }, state);
+    }
+  }
   toast(`${h.name}: ${next}/${h.target} ${h.unit}`, { undoable: true });
 }
 
@@ -2173,12 +3423,22 @@ function openModal({ title, bodyHtml, submitLabel = 'Save', onSubmit, maxWidth =
     </div>
   </div>`;
   const close = () => { root.innerHTML = ''; window.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  let isDirty = false;
+  const formEl = document.getElementById('m-form');
+  formEl.addEventListener('input', () => { isDirty = true; });
+  const tryClose = async () => {
+    if (isDirty) {
+      const ok = window.confirm('Discard unsaved changes?');
+      if (!ok) return;
+    }
+    close();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') tryClose(); };
   window.addEventListener('keydown', onKey);
   document.getElementById('m-x').onclick = close;
   document.getElementById('m-cancel').onclick = close;
-  document.getElementById('m-bg').onclick = (e) => { if (e.target.id === 'm-bg') close(); };
-  document.getElementById('m-form').onsubmit = async (e) => { e.preventDefault(); const ok = await onSubmit(new FormData(e.target)); if (ok !== false) close(); };
+  document.getElementById('m-bg').onclick = (e) => { if (e.target.id === 'm-bg') tryClose(); };
+  formEl.onsubmit = async (e) => { e.preventDefault(); isDirty = false; const ok = await onSubmit(new FormData(e.target)); if (ok !== false) close(); };
 }
 
 function openTodoModal(ex = null, presetDate = '') {
@@ -2195,9 +3455,20 @@ function openTodoModal(ex = null, presetDate = '') {
         <label class="block text-xs text-[var(--text-muted)]">Time<input name="dueTime" type="time" value="${esc(ex?.dueTime || '')}" class="field w-full px-2 py-2 text-xs mt-1" /></label>
         <label class="block text-xs text-[var(--text-muted)]">Repeat<select name="recurrence" class="field w-full px-2 py-2 text-xs mt-1">${[['none', 'None'], ['daily', 'Daily'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly']].map(([v, l]) => `<option value="${v}" ${(ex?.recurrence || 'none') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block text-xs text-[var(--text-muted)]">Est. Minutes<input name="estMins" type="number" min="0" max="1440" step="5" value="${esc(ex?.estMins || '')}" placeholder="e.g. 30" class="field w-full px-3 py-2 text-xs mono mt-1" /></label>
+        <label class="block text-xs text-[var(--text-muted)]">Link to 2027 Goal<select name="goalId" class="field w-full px-2.5 py-2 text-xs mt-1"><option value="">None</option>${state.goals.map((g) => `<option value="${esc(g.id)}" ${ex?.goalId === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>
+      </div>
+      <label class="block text-xs text-[var(--text-muted)]">Subtasks (one per line)<textarea name="subtasks" rows="3" placeholder="Step 1&#10;Step 2&#10;Step 3" class="field w-full p-2.5 text-xs mt-1">${esc((ex?.subtasks || []).map((s) => s.text).join('\n'))}</textarea></label>
       <label class="block text-xs text-[var(--text-muted)]">Notes<textarea name="notes" rows="2" class="field w-full p-2.5 text-xs mt-1">${esc(ex?.notes || '')}</textarea></label>
     `,
     onSubmit: async (fd) => {
+      const existingSubs = ex?.subtasks || [];
+      const subLines = String(fd.get('subtasks') || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 30);
+      const subtasks = subLines.map((text) => {
+        const match = existingSubs.find((s) => s.text === text);
+        return match ? match : { id: uid('st'), text, done: false };
+      });
       const p = {
         title: String(fd.get('title') || '').trim(),
         category: String(fd.get('category')),
@@ -2205,6 +3476,9 @@ function openTodoModal(ex = null, presetDate = '') {
         dueDate: String(fd.get('dueDate') || ''),
         dueTime: String(fd.get('dueTime') || ''),
         recurrence: String(fd.get('recurrence') || 'none'),
+        estMins: Math.max(0, Math.min(1440, Number(fd.get('estMins') || 0))),
+        goalId: String(fd.get('goalId') || ''),
+        subtasks,
         notes: String(fd.get('notes') || '').trim()
       };
       if (!p.title) return false;
@@ -2315,8 +3589,28 @@ function bindTodoListEvents() {
     b.onclick = async () => {
       const t = state.todos.find((x) => x.id === b.dataset.toggleTodo); if (!t) return;
       t.completed = !t.completed; t.status = t.completed ? 'done' : 'todo';
+      // Cross-module auto-link (#3): completing a goal-linked task bumps its goal progress
+      if (t.completed && t.goalId) {
+        const g = state.goals.find((x) => x.id === t.goalId);
+        if (g && Number(g.current || 0) < Number(g.target || 1)) {
+          g.current = Math.min(Number(g.target || 1), Number((Number(g.current || 0) + 1).toFixed(1)));
+          await sync.send('PATCH', `/api/goals/${g.id}`, { current: g.current }, state);
+          toast(`+1 progress → ${g.title}`, { tone: 'ok' });
+        }
+      }
       render();
       await sync.send('PATCH', `/api/todos/${t.id}`, { completed: t.completed, status: t.status }, state);
+      await maybeRespawnRecurring(t);
+      if (t.completed) render();
+    };
+  });
+  document.querySelectorAll('[data-toggle-subtask]').forEach((b) => {
+    b.onclick = async () => {
+      const t = state.todos.find((x) => x.id === b.dataset.toggleSubtask); if (!t) return;
+      const st = (t.subtasks || []).find((s) => s.id === b.dataset.subId); if (!st) return;
+      st.done = !st.done;
+      render();
+      await sync.send('PATCH', `/api/todos/${t.id}`, { subtasks: t.subtasks }, state);
     };
   });
   document.querySelectorAll('[data-focus-todo]').forEach((b) => { b.onclick = () => startFocus(b.dataset.focusTodo); });
@@ -2324,6 +3618,17 @@ function bindTodoListEvents() {
   document.querySelectorAll('[data-del-todo]').forEach((b) => { b.onclick = () => deleteTodo(b.dataset.delTodo); });
 
   // HTML5 Drag-and-Drop on Kanban columns
+  document.querySelectorAll('[data-cycle-status]').forEach((b) => {
+    b.onclick = async () => {
+      const t = state.todos.find((x) => x.id === b.dataset.cycleStatus); if (!t) return;
+      const order = ['todo', 'in_progress', 'done'];
+      const next = order[(order.indexOf(todoStatus(t)) + 1) % order.length];
+      t.status = next; t.completed = next === 'done';
+      render();
+      await sync.send('PATCH', `/api/todos/${t.id}`, { status: t.status, completed: t.completed }, state);
+      toast(`Moved to ${next.replace('_', ' ')}`);
+    };
+  });
   document.querySelectorAll('[data-drag-id]').forEach((card) => {
     card.ondragstart = () => { dragTodoId = card.dataset.dragId; card.classList.add('dragging'); };
     card.ondragend = () => { card.classList.remove('dragging'); dragTodoId = null; document.querySelectorAll('.kanban-col').forEach((c) => c.classList.remove('drag-over')); };
@@ -2361,6 +3666,7 @@ function render() {
     training: renderTraining
   };
   document.getElementById('app').innerHTML = `<div class="shell">${renderHeader()}<main class="main-stage">${(views[activeTab] || renderOverview)()}</main></div>`;
+  document.getElementById('tip')?.classList.add('hidden');
   bindEvents();
   if (activeTab === 'overview') {
     holo.mount(document.getElementById('holo-canvas'), () => state, (tab) => { activeTab = tab; render(); }, isHabitDone);
@@ -2402,6 +3708,25 @@ function bindPhysiqueDossierEvents() {
   });
 }
 
+async function toggleReminders() {
+  if (typeof Notification === 'undefined') {
+    toast('Browser does not support notifications', { tone: 'urgent' });
+    return;
+  }
+  const next = !state.meta?.remindersEnabled;
+  if (next && Notification.permission !== 'granted') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      toast('Notification permission denied', { tone: 'urgent' });
+      return;
+    }
+  }
+  state.meta = { ...(state.meta || {}), remindersEnabled: next };
+  render();
+  await sync.send('PATCH', '/api/meta', { remindersEnabled: next }, state);
+  toast(next ? 'Reminders active (Focus, 20:00, 22:30)' : 'Reminders muted', { tone: 'ok' });
+}
+
 function bindEvents() {
   document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-theme-m')?.addEventListener('click', toggleTheme);
@@ -2420,13 +3745,43 @@ function bindEvents() {
     localStorage.setItem('batcomputer_rail_collapsed', railCollapsed ? '1' : '0');
     render();
   });
+  document.querySelectorAll('[data-accent-pick]').forEach((b) => {
+    b.onclick = async () => {
+      const preset = b.dataset.accentPick;
+      applyAccent(preset);
+      state.meta = { ...(state.meta || {}), accentPreset: preset };
+      caveAudio.tick();
+      render();
+      await sync.send('PATCH', '/api/meta', { accentPreset: preset }, state);
+      toast(`Accent switched to ${preset}`, { tone: 'ok' });
+    };
+  });
   document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { caveAudio.tick(); holoFullscreen = false; activeTab = b.dataset.tab; render(); }; });
 
-  // Heatmap tooltip
+  document.getElementById('sync-pill')?.addEventListener('click', async () => {
+    if (sync.queue.length > 0) {
+      toast(`Retrying ${sync.queue.length} unsaved change(s)…`);
+      await sync.flushQueue();
+      render();
+    } else toast(sync.apiMode ? 'All changes saved to cloud.' : 'Saved in local browser storage.');
+  });
+  document.getElementById('btn-fresh')?.addEventListener('click', startFreshData);
+  document.querySelectorAll('[data-open-day]').forEach((el) => {
+    el.addEventListener('click', () => openDayBackfillModal(el.dataset.openDay));
+  });
+
+  // Dynamic viewport-clamped tooltip (auto-hidden on render!)
   const tip = document.getElementById('tip');
   document.querySelectorAll('[data-tip]').forEach((el) => {
-    el.onmouseenter = (e) => { tip.textContent = el.dataset.tip; tip.classList.remove('hidden'); tip.style.left = `${Math.min(window.innerWidth - 190, e.clientX + 10)}px`; tip.style.top = `${e.clientY - 32}px`; };
-    el.onmouseleave = () => tip.classList.add('hidden');
+    el.onmouseenter = (e) => {
+      if (!tip) return;
+      tip.textContent = el.dataset.tip;
+      tip.classList.remove('hidden');
+      const rect = tip.getBoundingClientRect();
+      tip.style.left = `${Math.max(8, Math.min(window.innerWidth - rect.width - 12, e.clientX + 10))}px`;
+      tip.style.top = `${Math.max(8, e.clientY - rect.height - 10)}px`;
+    };
+    el.onmouseleave = () => tip?.classList.add('hidden');
   });
 
   bindTodoListEvents();
@@ -2506,11 +3861,70 @@ function bindEvents() {
     document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
+    document.getElementById('btn-briefing')?.addEventListener('click', () => {
+      const todayKey = isoDate(new Date());
+      const tmrKey = isoDate(addDays(new Date(), 1));
+      if (new Date().getHours() >= 19) openEveningDebrief({ state, todayKey, tmrKey, esc, openModal, sync, render, toast });
+      else openMorningBriefing({ state, todayKey, esc, openModal, sync, render, toast });
+    });
+    document.getElementById('btn-triage-overdue')?.addEventListener('click', () => {
+      const todayKey = isoDate(new Date());
+      openOverdueTriage({ state, todayKey, tmrKey: isoDate(addDays(new Date(), 1)), nextWeekKey: isoDate(addDays(new Date(), 7)), esc, openModal, sync, render, toast });
+    });
+    document.getElementById('btn-alerts')?.addEventListener('click', toggleReminders);
     document.getElementById('btn-watch')?.addEventListener('click', toggleNightWatch);
     document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
     document.getElementById('btn-pact')?.addEventListener('click', openPactModal);
+    document.getElementById('btn-login-log')?.addEventListener('click', openLoginLogModal);
     document.getElementById('btn-floor-mode')?.addEventListener('click', toggleFloorMode);
     document.querySelectorAll('[data-floor-habit]').forEach((b) => { b.onclick = () => applyHabitFloor(b.dataset.floorHabit); });
+    document.getElementById('form-clear-head')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('clear-head-input');
+      const val = inp?.value.trim();
+      if (!val) return;
+      inp.value = '';
+      await sortBrainDump(val);
+    });
+    document.getElementById('clear-head-input')?.addEventListener('input', (e) => {
+      const row = document.getElementById('sort-preview-row');
+      if (!row) return;
+      const val = e.target.value.trim();
+      if (!val) { row.innerHTML = ''; row.classList.add('hidden'); return; }
+      const preview = parseBrainDump(val, { now: new Date(), goals: state.goals });
+      if (!preview.length) { row.innerHTML = ''; row.classList.add('hidden'); return; }
+      row.innerHTML = preview.slice(0, 6).map((it) => `<span class="sort-chip kind-${it.kind}">${esc(it.badge)}</span>`).join('');
+      row.classList.remove('hidden');
+    });
+    document.getElementById('btn-dismiss-sort')?.addEventListener('click', () => { lastSortSummary = ''; render(); });
+    document.querySelectorAll('[data-goto-year]').forEach((b) => { b.onclick = () => { activeTab = 'progress'; progressMode = 'year'; render(); }; });
+    document.querySelectorAll('[data-mood]').forEach((b) => {
+      b.onclick = async () => {
+        const todayKey = isoDate(new Date());
+        const mLog = { ...(state.meta?.moodLog || {}) };
+        mLog[todayKey] = b.dataset.mood;
+        state.meta = { ...(state.meta || {}), moodLog: mLog };
+        caveAudio.tick();
+        render();
+        await sync.send('PATCH', '/api/meta', { moodLog: mLog }, state);
+      };
+    });
+    let oneLineT = null;
+    document.getElementById('one-line-input')?.addEventListener('input', (e) => {
+      const todayKey = isoDate(new Date());
+      const jMap = { ...(state.meta?.dailyJournal || {}) };
+      const txt = e.target.value;
+      if (txt.trim()) jMap[todayKey] = txt.trim(); else delete jMap[todayKey];
+      state.meta = { ...(state.meta || {}), dailyJournal: jMap };
+      const stEl = document.getElementById('one-line-status');
+      if (stEl) stEl.textContent = 'Saving…';
+      clearTimeout(oneLineT);
+      oneLineT = setTimeout(async () => {
+        await sync.send('PATCH', '/api/meta', { dailyJournal: jMap }, state);
+        const stEl2 = document.getElementById('one-line-status');
+        if (stEl2) stEl2.textContent = 'Saved ✓';
+      }, 650);
+    });
     document.getElementById('btn-add-reflex')?.addEventListener('click', () => {
       openModal({
         title: 'New If → Then Reflex',
@@ -2535,10 +3949,17 @@ function bindEvents() {
     });
     document.querySelectorAll('[data-del-reflex]').forEach((b) => {
       b.onclick = async () => {
-        const list = (state.meta?.contingencies || []).filter((x) => x.id !== b.dataset.delReflex);
+        const prev = [...(state.meta?.contingencies || [])];
+        const removed = prev.find((x) => x.id === b.dataset.delReflex);
+        const list = prev.filter((x) => x.id !== b.dataset.delReflex);
         state.meta = { ...(state.meta || {}), contingencies: list };
+        pushUndo(`remove "${removed?.trigger || 'rule'}"`, async () => {
+          state.meta.contingencies = prev;
+          await sync.send('PATCH', '/api/meta', { contingencies: prev }, state);
+        });
         render();
         await sync.send('PATCH', '/api/meta', { contingencies: list }, state);
+        toast('Reflex rule removed', { undoable: true });
       };
     });
     document.getElementById('q-prev')?.addEventListener('click', () => { quoteOffset -= 1; render(); });
@@ -2572,20 +3993,29 @@ function bindEvents() {
     document.querySelectorAll('[data-todo-filter]').forEach((b) => { b.onclick = () => { todoFilter = b.dataset.todoFilter; render(); }; });
     document.getElementById('btn-clear-done')?.addEventListener('click', async () => {
       const done = state.todos.filter((t) => t.completed);
+      if (!done.length) return;
+      const todayKey = isoDate(new Date());
+      const newlyArchived = done.map((t) => ({ id: t.id, title: t.title, category: t.category || 'Life', priority: t.priority || 'standard', completedAt: todayKey, focusMins: Number(t.focusMins || 0), goalId: t.goalId || '' }));
+      const prevArchive = [...(state.meta?.archivedTodos || [])];
+      state.meta = { ...(state.meta || {}), archivedTodos: [...newlyArchived, ...prevArchive].slice(0, 500) };
       state.todos = state.todos.filter((t) => !t.completed);
-      pushUndo(`clear ${done.length} tasks`, async () => {
+      pushUndo(`archive ${done.length} tasks`, async () => {
         state.todos.push(...done);
+        state.meta.archivedTodos = prevArchive;
         await Promise.all(done.map((t) => sync.send('POST', '/api/todos', t, state)));
+        await sync.send('PATCH', '/api/meta', { archivedTodos: prevArchive }, state);
       });
       render();
       await Promise.all(done.map((t) => sync.send('DELETE', `/api/todos/${t.id}`, undefined, state)));
-      toast(`Cleared ${done.length} completed tasks`, { undoable: true });
+      await sync.send('PATCH', '/api/meta', { archivedTodos: state.meta.archivedTodos }, state);
+      toast(`Archived ${done.length} task(s) to Victory Archive`, { tone: 'ok', undoable: true });
     });
     document.getElementById('quick-todo')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const title = document.getElementById('qt-title').value.trim(); if (!title) return;
       const doc = { id: uid('todo'), title, category: document.getElementById('qt-cat').value, priority: document.getElementById('qt-pri').value, recurrence: document.getElementById('qt-rec').value, dueDate: isoDate(new Date()), dueTime: '', completed: false, status: 'todo', focusMins: 0, notes: '', createdAt: isoDate(new Date()) };
       state.todos.unshift(doc); render();
+      document.getElementById('qt-title')?.focus();
       await sync.send('POST', '/api/todos', doc, state);
     });
     // Targeted DOM update — input NEVER loses focus!
@@ -2597,6 +4027,181 @@ function bindEvents() {
         bindTodoListEvents();
       };
     }
+  }
+
+  if (activeTab === 'tasks' && tasksMode === 'archive') {
+    document.querySelectorAll('[data-restore-archive]').forEach((b) => {
+      b.onclick = async () => {
+        const arc = (state.meta?.archivedTodos || []).find((x) => x.id === b.dataset.restoreArchive);
+        if (!arc) return;
+        state.meta.archivedTodos = state.meta.archivedTodos.filter((x) => x.id !== arc.id);
+        const doc = { id: uid('todo'), title: arc.title, category: arc.category || 'Life', priority: arc.priority || 'standard', status: 'todo', recurrence: 'none', dueDate: isoDate(new Date()), dueTime: '', completed: false, focusMins: Number(arc.focusMins || 0), estMins: 0, goalId: arc.goalId || '', subtasks: [], notes: 'Restored from Archive', createdAt: isoDate(new Date()) };
+        state.todos.unshift(doc);
+        render();
+        await sync.send('POST', '/api/todos', doc, state);
+        await sync.send('PATCH', '/api/meta', { archivedTodos: state.meta.archivedTodos }, state);
+        toast('Restored to active tasks', { tone: 'ok' });
+      };
+    });
+  }
+
+  if (activeTab === 'tasks' && tasksMode === 'schedule') {
+    document.querySelectorAll('[data-sched-view]').forEach((b) => { b.onclick = () => { scheduleView = b.dataset.schedView; render(); }; });
+    document.getElementById('sched-prev')?.addEventListener('click', () => {
+      scheduleDate = isoDate(addDays(parseIso(scheduleDate), scheduleView === 'week' ? -7 : -1));
+      render();
+    });
+    document.getElementById('sched-next')?.addEventListener('click', () => {
+      scheduleDate = isoDate(addDays(parseIso(scheduleDate), scheduleView === 'week' ? 7 : 1));
+      render();
+    });
+    document.getElementById('sched-today')?.addEventListener('click', () => { scheduleDate = isoDate(new Date()); render(); });
+    document.getElementById('sched-add-btn')?.addEventListener('click', () => openTimeBlockModal(scheduleDate, 540));
+    document.querySelectorAll('[data-sched-day]').forEach((b) => { b.onclick = () => { scheduleDate = b.dataset.schedDay; render(); }; });
+
+    document.querySelectorAll('[data-slot-date]').forEach((slot) => {
+      slot.onclick = () => openTimeBlockModal(slot.dataset.slotDate, Number(slot.dataset.slotMin));
+      slot.ondragover = (e) => { e.preventDefault(); slot.classList.add('drag-over'); };
+      slot.ondragleave = () => slot.classList.remove('drag-over');
+      slot.ondrop = async (e) => {
+        e.preventDefault(); slot.classList.remove('drag-over');
+        const targetDate = slot.dataset.slotDate;
+        const targetMin = Number(slot.dataset.slotMin);
+        if (dragBlockInfo) {
+          const fromList = getBlocksForDate(dragBlockInfo.date);
+          const blk = fromList.find((x) => x.id === dragBlockInfo.id);
+          if (blk) {
+            setBlocksForDate(dragBlockInfo.date, fromList.filter((x) => x.id !== blk.id));
+            blk.startMin = targetMin;
+            setBlocksForDate(targetDate, [...getBlocksForDate(targetDate), blk]);
+            dragBlockInfo = null;
+            render();
+            await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+            toast(`Moved to ${targetDate} ${fmtMin(targetMin)}`);
+          }
+        } else if (dragSchedTodoId) {
+          const t = state.todos.find((x) => x.id === dragSchedTodoId);
+          if (t) {
+            const blk = { id: uid('blk'), title: t.title, startMin: targetMin, durationMins: Math.max(15, Math.min(240, Number(t.estMins || 60))), category: inferSchedCat(`${t.category} ${t.title}`), todoId: t.id, done: false };
+            setBlocksForDate(targetDate, [...getBlocksForDate(targetDate), blk]);
+            dragSchedTodoId = null;
+            render();
+            await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+            toast(`Scheduled "${t.title}" at ${fmtMin(targetMin)}`, { tone: 'ok' });
+          }
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-drag-blk]').forEach((el) => {
+      el.ondragstart = (e) => {
+        e.stopPropagation();
+        dragBlockInfo = { id: el.dataset.dragBlk, date: el.dataset.dragBlkDate };
+        dragSchedTodoId = null;
+        el.classList.add('dragging');
+      };
+      el.ondragend = () => { el.classList.remove('dragging'); dragBlockInfo = null; document.querySelectorAll('.sched-slot').forEach((s) => s.classList.remove('drag-over')); };
+    });
+
+    document.querySelectorAll('[data-edit-blk]').forEach((el) => {
+      el.onclick = (e) => {
+        if (e.target.closest('[data-toggle-blk]')) return;
+        const dk = el.dataset.editBlkDate;
+        const blk = getBlocksForDate(dk).find((x) => x.id === el.dataset.editBlk);
+        if (blk) openTimeBlockModal(dk, blk.startMin, blk);
+      };
+    });
+
+    document.querySelectorAll('[data-toggle-blk]').forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const dk = btn.dataset.blkDate;
+        const list = [...getBlocksForDate(dk)];
+        const blk = list.find((x) => x.id === btn.dataset.toggleBlk);
+        if (!blk) return;
+        blk.done = !blk.done;
+        setBlocksForDate(dk, list);
+        // Cross-module auto-link (#3): completing a Health/Gym block logs the Gym habit!
+        if (blk.done && /health|gym|workout|run/i.test(`${blk.category} ${blk.title}`)) {
+          const gymH = state.habits.find((h) => /gym|workout|train/i.test(h.name));
+          if (gymH && !isHabitDone(gymH, dk)) {
+            gymH.logs = gymH.logs || {};
+            gymH.logs[dk] = Number(gymH.target || 1);
+            await sync.send('PATCH', `/api/habits/${gymH.id}`, { logs: gymH.logs }, state);
+            toast(`Auto-logged ${gymH.name} for ${dk}`, { tone: 'ok' });
+          }
+        }
+        render();
+        await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+      };
+    });
+
+    // Apply schedule template (#9)
+    document.querySelectorAll('[data-apply-tpl]').forEach((btn) => {
+      btn.onclick = async () => {
+        const listTpls = state.meta?.scheduleTemplates?.length ? state.meta.scheduleTemplates : DEFAULT_SCHED_TEMPLATES;
+        const tpl = listTpls.find((x) => x.id === btn.dataset.applyTpl);
+        if (!tpl) return;
+        const existing = getBlocksForDate(scheduleDate);
+        const added = tpl.blocks.map((b) => ({ id: uid('blk'), title: b.title, startMin: b.startMin, durationMins: b.durationMins, category: b.category, todoId: '', habitId: '', done: false }));
+        setBlocksForDate(scheduleDate, [...existing, ...added]);
+        caveAudio.confirm();
+        render();
+        await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+        toast(`Applied "${tpl.name}" (+${added.length} blocks)`, { tone: 'ok' });
+      };
+    });
+
+    // Drag bottom edge to resize schedule block in 15m increments (#10)
+    document.querySelectorAll('[data-resize-blk]').forEach((handle) => {
+      handle.onmousedown = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const dk = handle.dataset.resizeBlkDate;
+        const blkId = handle.dataset.resizeBlk;
+        const blk = getBlocksForDate(dk).find((x) => x.id === blkId);
+        if (!blk) return;
+        const startY = e.clientY;
+        const startDur = Number(blk.durationMins || 60);
+        const el = handle.closest('.sched-block');
+        const onMove = (me) => {
+          const deltaPx = me.clientY - startY;
+          const deltaMin = Math.round((deltaPx / 48) * 60 / 15) * 15;
+          const nextDur = Math.max(15, Math.min(480, startDur + deltaMin));
+          blk.durationMins = nextDur;
+          if (el) el.style.height = `${Math.max(26, (nextDur / 60) * 48 - 2)}px`;
+        };
+        const onUp = async () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          render();
+          await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+          toast(`Resized to ${blk.durationMins}m`);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+    });
+
+    document.querySelectorAll('[data-drag-sched-todo]').forEach((el) => {
+      el.ondragstart = () => { dragSchedTodoId = el.dataset.dragSchedTodo; dragBlockInfo = null; el.classList.add('dragging'); };
+      el.ondragend = () => { el.classList.remove('dragging'); dragSchedTodoId = null; };
+    });
+
+    document.querySelectorAll('[data-slot-todo]').forEach((btn) => {
+      btn.onclick = async () => {
+        const t = state.todos.find((x) => x.id === btn.dataset.slotTodo); if (!t) return;
+        const used = new Set(getBlocksForDate(scheduleDate).map((b) => Math.floor(b.startMin / 60)));
+        const nowH = Math.max(6, Math.min(22, new Date().getHours() + 1));
+        let chosen = nowH;
+        for (let h = nowH; h <= 22; h++) { if (!used.has(h)) { chosen = h; break; } }
+        const blk = { id: uid('blk'), title: t.title, startMin: chosen * 60, durationMins: Math.max(15, Math.min(240, Number(t.estMins || 60))), category: inferSchedCat(`${t.category} ${t.title}`), todoId: t.id, done: false };
+        setBlocksForDate(scheduleDate, [...getBlocksForDate(scheduleDate), blk]);
+        render();
+        await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+        toast(`Slotted "${t.title}" at ${fmtMin(chosen * 60)}`, { tone: 'ok' });
+      };
+    });
   }
 
   if (activeTab === 'tasks' && tasksMode === 'calendar') {
@@ -2621,6 +4226,37 @@ function bindEvents() {
     document.getElementById('hab-next')?.addEventListener('click', () => { habitWeekOffset += 1; render(); });
     document.getElementById('hab-today')?.addEventListener('click', () => { habitWeekOffset = 0; render(); });
     document.getElementById('btn-new-habit')?.addEventListener('click', () => openHabitModal());
+    document.getElementById('btn-freeze-today')?.addEventListener('click', async () => {
+      const todayKey = isoDate(new Date());
+      const cur = new Set(state.meta?.freezeDates || []);
+      const wasFrozen = cur.has(todayKey);
+      if (wasFrozen) cur.delete(todayKey); else cur.add(todayKey);
+      state.meta = { ...(state.meta || {}), freezeDates: [...cur].sort() };
+      render();
+      await sync.send('PATCH', '/api/meta', { freezeDates: state.meta.freezeDates }, state);
+      toast(wasFrozen ? 'Day unfrozen' : 'Streak frozen for today (vacation/recovery)', { tone: 'ok' });
+    });
+    document.querySelectorAll('[data-move-habit]').forEach((b) => {
+      b.onclick = async () => {
+        const idx = state.habits.findIndex((x) => x.id === b.dataset.moveHabit);
+        const target = idx + Number(b.dataset.dir);
+        if (idx < 0 || target < 0 || target >= state.habits.length) return;
+        const [item] = state.habits.splice(idx, 1);
+        state.habits.splice(target, 0, item);
+        state.habits.forEach((h, i) => { h.order = i; });
+        render();
+        await Promise.all(state.habits.map((h) => sync.send('PATCH', `/api/habits/${h.id}`, { order: h.order }, state)));
+      };
+    });
+    document.querySelectorAll('[data-pause-habit]').forEach((b) => {
+      b.onclick = async () => {
+        const h = state.habits.find((x) => x.id === b.dataset.pauseHabit); if (!h) return;
+        h.paused = !h.paused;
+        render();
+        await sync.send('PATCH', `/api/habits/${h.id}`, { paused: h.paused }, state);
+        toast(h.paused ? `${h.name} paused` : `${h.name} resumed`);
+      };
+    });
     document.querySelectorAll('[data-step-habit]').forEach((b) => { b.onclick = () => stepHabit(b.dataset.stepHabit, Number(b.dataset.delta || 1)); });
     document.querySelectorAll('[data-toggle-habit]').forEach((b) => {
       b.onclick = async (e) => {
@@ -2637,6 +4273,8 @@ function bindEvents() {
     document.querySelectorAll('[data-del-habit]').forEach((b) => {
       b.onclick = async () => {
         const h = state.habits.find((x) => x.id === b.dataset.delHabit); if (!h) return;
+        const ok = await confirmDialog(`Delete "${h.name}"?`, 'This will remove the habit and its logged history (you can undo right after).', 'Delete Habit');
+        if (!ok) return;
         const idx = state.habits.indexOf(h);
         state.habits = state.habits.filter((x) => x.id !== h.id);
         pushUndo(`delete "${h.name}"`, async () => { state.habits.splice(idx, 0, h); await sync.send('POST', '/api/habits', h, state); });
@@ -2647,11 +4285,23 @@ function bindEvents() {
   }
 
   if (activeTab === 'progress' && progressMode === 'goals') {
+    document.querySelectorAll('[data-goals-view]').forEach((b) => { b.onclick = () => { goalsView = b.dataset.goalsView; render(); }; });
+    document.querySelectorAll('[data-toggle-ms]').forEach((b) => {
+      b.onclick = async () => {
+        const g = state.goals.find((x) => x.id === b.dataset.toggleMs);
+        const m = (g?.milestones || []).find((x) => x.id === b.dataset.msId); if (!m) return;
+        m.done = !m.done;
+        if (g.kind === 'standard') { g.current = g.milestones.filter((x) => x.done).length; g.target = Math.max(1, g.milestones.length); }
+        render(); await sync.send('PATCH', `/api/goals/${g.id}`, { milestones: g.milestones, current: g.current, target: g.target }, state);
+      };
+    });
     document.getElementById('btn-new-goal')?.addEventListener('click', () => openGoalModal());
     document.querySelectorAll('[data-edit-goal]').forEach((b) => { b.onclick = () => { const g = state.goals.find((x) => x.id === b.dataset.editGoal); if (g) openGoalModal(g); }; });
     document.querySelectorAll('[data-del-goal]').forEach((b) => {
       b.onclick = async () => {
         const g = state.goals.find((x) => x.id === b.dataset.delGoal); if (!g) return;
+        const ok = await confirmDialog(`Delete "${g.title}"?`, 'All run logs, books, and milestones under this goal will be removed (undo available briefly).', 'Delete Goal');
+        if (!ok) return;
         const idx = state.goals.indexOf(g);
         state.goals = state.goals.filter((x) => x.id !== g.id);
         pushUndo(`delete "${g.title}"`, async () => { state.goals.splice(idx, 0, g); await sync.send('POST', '/api/goals', g, state); });
@@ -2760,6 +4410,16 @@ function bindEvents() {
       });
       const sc = document.getElementById('rev-score'), sv = document.getElementById('rev-score-val');
       if (sc && sv) { sc.oninput = () => { sv.textContent = `${sc.value}/10`; }; sc.onchange = async () => { active.score = Number(sc.value); await sync.send('PATCH', `/api/reviews/${active.id}`, { score: active.score }, state); }; }
+      let noteSaveT = null;
+      document.getElementById('rev-notes')?.addEventListener('input', (e) => {
+        active.notes = e.target.value;
+        clearTimeout(noteSaveT);
+        noteSaveT = setTimeout(async () => {
+          await sync.send('PATCH', `/api/reviews/${active.id}`, { notes: active.notes }, state);
+          const btn = document.getElementById('btn-save-notes');
+          if (btn) btn.textContent = 'Saved ✓';
+        }, 700);
+      });
       document.getElementById('btn-save-notes')?.addEventListener('click', async () => { active.notes = document.getElementById('rev-notes').value; await sync.send('PATCH', `/api/reviews/${active.id}`, { notes: active.notes }, state); toast('Notes saved', { tone: 'ok' }); });
       document.querySelectorAll('[data-add-rev-item]').forEach((f) => {
         f.onsubmit = async (e) => {
@@ -2787,6 +4447,152 @@ function bindEvents() {
         };
       });
     }
+  }
+
+  if (activeTab === 'progress' && progressMode === 'notes') {
+    document.getElementById('btn-new-note')?.addEventListener('click', async () => {
+      const n = { id: uid('note'), title: 'New note', body: '', tag: noteFilterTag === 'All' ? 'Idea' : noteFilterTag, pinned: false, updatedAt: new Date().toISOString() };
+      state.meta.quickNotes = [n, ...(state.meta?.quickNotes || [])];
+      selectedNoteId = n.id;
+      render();
+      document.getElementById('note-title-in')?.select();
+      await sync.send('PATCH', '/api/meta', { quickNotes: state.meta.quickNotes }, state);
+    });
+    document.querySelectorAll('[data-note-tag]').forEach((b) => { b.onclick = () => { noteFilterTag = b.dataset.noteTag; render(); }; });
+    document.querySelectorAll('[data-sel-note]').forEach((b) => { b.onclick = () => { selectedNoteId = b.dataset.selNote; render(); }; });
+    const ns = document.getElementById('note-search');
+    if (ns) ns.oninput = (e) => { noteSearch = e.target.value; render(); const n2 = document.getElementById('note-search'); if (n2) { n2.focus(); n2.setSelectionRange(noteSearch.length, noteSearch.length); } };
+
+    const activeNote = (state.meta?.quickNotes || []).find((n) => n.id === selectedNoteId);
+    if (activeNote) {
+      let saveT = null;
+      const scheduleNoteSave = () => {
+        activeNote.updatedAt = new Date().toISOString();
+        const st = document.getElementById('note-save-status');
+        if (st) st.textContent = 'Saving…';
+        clearTimeout(saveT);
+        saveT = setTimeout(async () => {
+          await sync.send('PATCH', '/api/meta', { quickNotes: state.meta.quickNotes }, state);
+          const st2 = document.getElementById('note-save-status');
+          if (st2) st2.textContent = 'Saved ✓';
+        }, 650);
+      };
+      document.getElementById('note-title-in')?.addEventListener('input', (e) => { activeNote.title = e.target.value; scheduleNoteSave(); });
+      document.getElementById('note-body-in')?.addEventListener('input', (e) => { activeNote.body = e.target.value; scheduleNoteSave(); });
+      document.getElementById('note-tag-in')?.addEventListener('change', async (e) => {
+        activeNote.tag = e.target.value;
+        activeNote.updatedAt = new Date().toISOString();
+        render();
+        await sync.send('PATCH', '/api/meta', { quickNotes: state.meta.quickNotes }, state);
+      });
+      document.getElementById('note-pin-btn')?.addEventListener('click', async () => {
+        activeNote.pinned = !activeNote.pinned;
+        activeNote.updatedAt = new Date().toISOString();
+        render();
+        await sync.send('PATCH', '/api/meta', { quickNotes: state.meta.quickNotes }, state);
+      });
+      document.getElementById('note-del-btn')?.addEventListener('click', async () => {
+        const ok = await confirmDialog('Delete note?', `Remove "${activeNote.title || 'Untitled'}" permanently?`, 'Delete Note');
+        if (!ok) return;
+        state.meta.quickNotes = (state.meta.quickNotes || []).filter((x) => x.id !== activeNote.id);
+        selectedNoteId = state.meta.quickNotes[0]?.id || null;
+        render();
+        await sync.send('PATCH', '/api/meta', { quickNotes: state.meta.quickNotes }, state);
+        toast('Note deleted');
+      });
+    }
+  }
+
+  if (activeTab === 'progress' && progressMode === 'insights') {
+    document.getElementById('btn-print-plan')?.addEventListener('click', () => window.print());
+    document.querySelectorAll('[data-floor-habit]').forEach((b) => { b.onclick = () => applyHabitFloor(b.dataset.floorHabit); });
+    document.getElementById('btn-ai-key')?.addEventListener('click', () => {
+      openModal({
+        title: 'Gemini AI Coach Key (Local Only)',
+        submitLabel: 'Save Key',
+        maxWidth: 'max-w-sm',
+        bodyHtml: `<p class="text-xs text-[var(--text-sec)]">Stored strictly in your browser’s localStorage — never sent to our server or committed to git. Leave blank to clear.</p><input name="key" type="password" value="${esc(getStoredAiKey())}" placeholder="AIza..." class="field w-full px-3 py-2 text-xs mono" />`,
+        onSubmit: async (fd) => {
+          setStoredAiKey(String(fd.get('key') || ''));
+          render();
+          toast(getStoredAiKey() ? 'Gemini key saved locally' : 'AI key cleared', { tone: 'ok' });
+        }
+      });
+    });
+    document.getElementById('btn-ai-coach')?.addEventListener('click', async () => {
+      const key = getStoredAiKey();
+      if (!key) { toast('Add your Gemini API key first (AI Key button)'); return; }
+      aiDigestBusy = true; render();
+      try {
+        aiDigestText = await fetchAiCoachDigest(state, isHabitDone, key);
+        toast('AI Debrief ready', { tone: 'ok' });
+      } catch (err) {
+        toast(`AI Coach error: ${err.message}`, { tone: 'urgent' });
+      } finally {
+        aiDigestBusy = false; render();
+      }
+    });
+  }
+
+  if (activeTab === 'progress' && progressMode === 'finance') {
+    const ensureFin = () => {
+      state.meta.finance = state.meta.finance || { currency: '$', monthlySavingsTarget: 1000, savingsCurrent: 0, noSpendDays: [], expenses: [] };
+      return state.meta.finance;
+    };
+    document.getElementById('fin-nospend-btn')?.addEventListener('click', async () => {
+      const f = ensureFin();
+      const dk = isoDate(new Date());
+      const set = new Set(f.noSpendDays || []);
+      if (set.has(dk)) set.delete(dk); else set.add(dk);
+      f.noSpendDays = [...set].sort();
+      render();
+      await sync.send('PATCH', '/api/meta', { finance: f }, state);
+      toast(set.has(dk) ? 'No-Spend Day logged!' : 'No-Spend removed', { tone: 'ok' });
+    });
+    document.getElementById('fin-target-btn')?.addEventListener('click', () => {
+      const f = ensureFin();
+      openModal({
+        title: 'Edit Savings Target',
+        maxWidth: 'max-w-xs',
+        bodyHtml: `
+          <label class="block text-xs text-[var(--text-muted)]">Currency<input name="currency" value="${esc(f.currency || '$')}" maxlength="4" class="field w-full px-3 py-2 text-xs mono mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Monthly Target<input name="target" type="number" min="1" value="${esc(f.monthlySavingsTarget || 1000)}" class="field w-full px-3 py-2 text-xs mono mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Saved So Far<input name="current" type="number" min="0" value="${esc(f.savingsCurrent || 0)}" class="field w-full px-3 py-2 text-xs mono mt-1" /></label>
+        `,
+        onSubmit: async (fd) => {
+          f.currency = String(fd.get('currency') || '$').trim() || '$';
+          f.monthlySavingsTarget = Math.max(1, Number(fd.get('target') || 1000));
+          f.savingsCurrent = Math.max(0, Number(fd.get('current') || 0));
+          render();
+          await sync.send('PATCH', '/api/meta', { finance: f }, state);
+          toast('Savings target updated', { tone: 'ok' });
+        }
+      });
+    });
+    document.getElementById('fin-add-expense')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = ensureFin();
+      const fd = new FormData(e.target);
+      const label = String(fd.get('label') || '').trim();
+      const amount = Number(fd.get('amount') || 0);
+      if (!label || amount <= 0) return;
+      f.expenses = [{ id: uid('exp'), date: isoDate(new Date()), label, amount, category: String(fd.get('category') || 'General'), impulse: fd.get('impulse') === 'on' }, ...(f.expenses || [])].slice(0, 300);
+      render();
+      await sync.send('PATCH', '/api/meta', { finance: f }, state);
+      toast(`Logged ${f.currency}${amount.toFixed(2)}`);
+    });
+    document.querySelectorAll('[data-del-expense]').forEach((b) => {
+      b.onclick = async () => {
+        const f = ensureFin();
+        f.expenses = (f.expenses || []).filter((x) => x.id !== b.dataset.delExpense);
+        render();
+        await sync.send('PATCH', '/api/meta', { finance: f }, state);
+      };
+    });
+  }
+
+  if (activeTab === 'progress' && progressMode === 'year') {
+    document.querySelectorAll('[data-hm-year]').forEach((b) => { b.onclick = () => { heatmapYear = Number(b.dataset.hmYear); render(); }; });
   }
 
   if (activeTab === 'groceries') {
@@ -2826,7 +4632,9 @@ function bindEvents() {
       e.preventDefault();
       const name = document.getElementById('qg-name').value.trim(); if (!name) return;
       const doc = { id: uid('groc'), name, qty: document.getElementById('qg-qty').value.trim(), category: document.getElementById('qg-cat').value, checked: false };
-      state.groceries.unshift(doc); render(); await sync.send('POST', '/api/groceries', doc, state);
+      state.groceries.unshift(doc); render();
+      document.getElementById('qg-name')?.focus();
+      await sync.send('POST', '/api/groceries', doc, state);
     });
     document.querySelectorAll('[data-toggle-groc]').forEach((b) => {
       b.onclick = async () => {
@@ -2848,9 +4656,45 @@ function bindEvents() {
   }
 }
 
+// Optional Passcode Gate (#19) — only active when APP_PASSCODE is set in .env
+async function ensureAuthenticated() {
+  try {
+    const res = await fetch('/api/auth/status');
+    if (!res.ok) return true;
+    const { required, authenticated } = await res.json();
+    if (!required || authenticated) return true;
+    return await new Promise((resolve) => {
+      document.getElementById('app').innerHTML = `
+        <div class="min-h-screen flex items-center justify-center p-4">
+          <form id="auth-form" class="panel p-7 w-full max-w-sm space-y-4 text-center">
+            <div class="w-12 h-10 mx-auto text-[var(--amber)]">${ICONS.bat}</div>
+            <h1 class="display text-xl font-bold tracking-[0.06em]">Batcomputer Locked</h1>
+            <p class="mono text-[11px] text-[var(--text-dim)]">Enter passcode to access your 2027 planner.</p>
+            <input name="passcode" type="password" required autofocus placeholder="Passcode" class="field w-full px-3 py-2 text-sm text-center" />
+            <p id="auth-err" class="mono text-[11px] text-[var(--crimson)] hidden">Invalid passcode.</p>
+            <button type="submit" class="btn-primary w-full py-2 text-xs">Unlock</button>
+          </form>
+        </div>`;
+      document.getElementById('auth-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const passcode = new FormData(e.target).get('passcode');
+        const lr = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode }) });
+        if (lr.ok) resolve(true);
+        else document.getElementById('auth-err').classList.remove('hidden');
+      };
+    });
+  } catch (_) {
+    return true;
+  }
+}
+
 // ---------- Boot ----------
 (async function boot() {
   try { const t = localStorage.getItem(THEME_KEY); if (t === 'light' || t === 'dark') applyTheme(t); } catch (_) {}
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  await ensureAuthenticated();
   state = await sync.bootstrap(buildSeedData);
   // Gracefully hydrate new optional fields for existing Atlas documents
   state.goals.forEach((g) => {
@@ -2860,10 +4704,18 @@ function bindEvents() {
   });
   state.todos.forEach((t) => { if (!t.dueDate) t.dueDate = isoDate(new Date()); if (!t.recurrence) t.recurrence = 'none'; });
   state.meta = state.meta || {};
+  if (state.meta.accentPreset) applyAccent(state.meta.accentPreset);
   if (!Array.isArray(state.meta.codeRules) || state.meta.codeRules.length === 0) state.meta.codeRules = DEFAULT_CODE_RULES.map((r) => ({ ...r, logs: {} }));
   if (!Array.isArray(state.meta.contingencies) || state.meta.contingencies.length === 0) state.meta.contingencies = DEFAULT_CONTINGENCIES.map((c) => ({ ...c }));
+  if (!Array.isArray(state.meta.scheduleTemplates) || state.meta.scheduleTemplates.length === 0) state.meta.scheduleTemplates = DEFAULT_SCHED_TEMPLATES.map((t) => ({ ...t }));
+  if (!state.meta.finance) state.meta.finance = { currency: '$', monthlySavingsTarget: 1000, savingsCurrent: 0, noSpendDays: [], expenses: [] };
+  if (!Array.isArray(state.meta.archivedTodos)) state.meta.archivedTodos = [];
+  if (!Array.isArray(state.meta.freezeDates)) state.meta.freezeDates = [];
+  if (state.habits.some((h) => typeof h.order === 'number')) state.habits.sort((a, b) => Number(a.order ?? 99) - Number(b.order ?? 99));
   if (state.reviews?.length) selectedReviewId = state.reviews[0].id;
+  await recordDailyLogin();
   render();
+  loadFocusState();
   renderFocus();
   playBootIntro(false);
 })();

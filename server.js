@@ -36,6 +36,52 @@ app.use('/api/', (req, res, next) => {
 });
 
 app.use(express.json({ limit: '256kb' }));
+const APP_PASSCODE = (process.env.APP_PASSCODE || '').trim();
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(APP_PASSCODE || 'local-only').digest('hex');
+
+function makeAuthToken() {
+  const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(String(exp)).digest('hex');
+  return `${exp}.${sig}`;
+}
+function isValidAuthToken(token) {
+  if (!token || !token.includes('.')) return false;
+  const [expStr, sig] = token.split('.');
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(String(exp)).digest('hex');
+  try { return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); } catch { return false; }
+}
+function getCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  const hit = raw.split(';').map((s) => s.trim()).find((s) => s.startsWith(`${name}=`));
+  return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
+}
+
+app.get('/api/auth/status', (req, res) => {
+  res.json({ required: Boolean(APP_PASSCODE), authenticated: !APP_PASSCODE || isValidAuthToken(getCookie(req, 'bc_session')) });
+});
+app.post('/api/auth/login', (req, res) => {
+  if (!APP_PASSCODE) return res.json({ ok: true });
+  const supplied = String(req.body?.passcode || '');
+  const ok = supplied.length === APP_PASSCODE.length && crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(APP_PASSCODE));
+  if (!ok) return res.status(401).json({ error: 'Invalid passcode.' });
+  res.setHeader('Set-Cookie', `bc_session=${encodeURIComponent(makeAuthToken())}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`);
+  res.json({ ok: true });
+});
+app.post('/api/auth/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', 'bc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+
+app.use('/api/', (req, res, next) => {
+  if (!APP_PASSCODE || req.path.startsWith('/auth/')) return next();
+  if (!isValidAuthToken(getCookie(req, 'bc_session'))) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 let mongoClient = null;
@@ -129,6 +175,8 @@ function validateBooks(raw) {
     author: str(b?.author, 120),
     status: validStatus.has(b?.status) ? b.status : 'queued',
     rating: num(b?.rating, 0, 5, 0),
+    currentPage: num(b?.currentPage, 0, 5000, 0),
+    totalPages: num(b?.totalPages, 0, 5000, 0),
     finishedAt: safeDate(b?.finishedAt)
   })).filter((b) => b.title.length > 0);
 }
@@ -140,6 +188,15 @@ function validateReviewList(raw, withDone = false) {
     if (withDone) doc.done = bool(it?.done, false);
     return doc;
   }).filter((it) => it.text.length > 0);
+}
+
+function validateSubtasks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 30).map((s) => ({
+    id: str(s?.id, 60) || uid('st'),
+    text: str(s?.text, 200),
+    done: bool(s?.done, false)
+  })).filter((s) => s.text.length > 0);
 }
 
 const VALIDATORS = {
@@ -154,6 +211,9 @@ const VALIDATORS = {
       dueTime: body.dueTime !== undefined ? str(body.dueTime, 10) : undefined,
       completed: body.completed !== undefined ? bool(body.completed) : undefined,
       focusMins: body.focusMins !== undefined ? num(body.focusMins, 0, 100000, 0) : undefined,
+      estMins: body.estMins !== undefined ? num(body.estMins, 0, 1440, 0) : undefined,
+      goalId: body.goalId !== undefined ? str(body.goalId, 64) : undefined,
+      subtasks: body.subtasks !== undefined ? validateSubtasks(body.subtasks) : undefined,
       notes: body.notes !== undefined ? str(body.notes, 1000) : undefined,
       createdAt: body.createdAt !== undefined ? (safeDate(body.createdAt) || new Date().toISOString().slice(0, 10)) : undefined
     });
@@ -165,6 +225,8 @@ const VALIDATORS = {
       out.status = out.status || (out.completed ? 'done' : 'todo');
       out.recurrence = out.recurrence || 'none';
       out.focusMins = out.focusMins ?? 0;
+      out.estMins = out.estMins ?? 0;
+      out.subtasks = out.subtasks || [];
       out.dueTime = out.dueTime || '';
       out.dueDate = out.dueDate || '';
       out.notes = out.notes || '';
@@ -181,6 +243,8 @@ const VALIDATORS = {
       unit: body.unit !== undefined ? (str(body.unit, 30) || 'unit') : undefined,
       step: body.step !== undefined ? num(body.step, 0.1, 1000, 1) : undefined,
       color: body.color !== undefined ? (/^#[0-9a-fA-F]{6}$/.test(body.color) ? body.color : '#e5b93b') : undefined,
+      paused: body.paused !== undefined ? bool(body.paused, false) : undefined,
+      order: body.order !== undefined ? num(body.order, 0, 999, 0) : undefined,
       logs: body.logs !== undefined ? validateLogs(body.logs) : undefined
     });
     if (isCreate) {
@@ -205,6 +269,7 @@ const VALIDATORS = {
       unit: body.unit !== undefined ? str(body.unit, 40) : undefined,
       deadline: body.deadline !== undefined ? safeDate(body.deadline) : undefined,
       status: body.status !== undefined ? (GOAL_STATUSES.has(body.status) ? body.status : 'on_track') : undefined,
+      order: body.order !== undefined ? num(body.order, 0, 999, 0) : undefined,
       notes: body.notes !== undefined ? str(body.notes, 1000) : undefined,
       milestones: body.milestones !== undefined ? validateMilestones(body.milestones) : undefined,
       runLogs: body.runLogs !== undefined ? validateRunLogs(body.runLogs) : undefined,
@@ -439,6 +504,115 @@ app.patch('/api/meta', async (req, res) => {
             }])
         )
       : undefined,
+    loginLog: req.body.loginLog && typeof req.body.loginLog === 'object' && !Array.isArray(req.body.loginLog)
+      ? Object.fromEntries(
+          Object.entries(req.body.loginLog)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object')
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-365)
+            .map(([k, v]) => [k, {
+              firstAt: str(v.firstAt, 40),
+              lastAt: str(v.lastAt, 40),
+              count: Math.max(1, Math.min(999, Math.round(num(v.count, 1, 999, 1))))
+            }])
+        )
+      : undefined,
+    remindersEnabled: req.body.remindersEnabled !== undefined ? bool(req.body.remindersEnabled) : undefined,
+    timeBlocks: req.body.timeBlocks && typeof req.body.timeBlocks === 'object' && !Array.isArray(req.body.timeBlocks)
+      ? Object.fromEntries(
+          Object.entries(req.body.timeBlocks)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(v))
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-120)
+            .map(([k, arr]) => [k, arr.slice(0, 40).map((b) => ({
+              id: sanitizeId(b?.id) || uid('blk'),
+              title: str(b?.title, 180),
+              startMin: Math.max(0, Math.min(1410, Math.round(num(b?.startMin, 0, 1410, 540)))),
+              durationMins: Math.max(15, Math.min(480, Math.round(num(b?.durationMins, 15, 480, 60)))),
+              category: str(b?.category, 40) || 'Deep Work',
+              todoId: str(b?.todoId, 64),
+              habitId: str(b?.habitId, 64),
+              done: bool(b?.done, false)
+            })).filter((b) => b.title.length > 0)])
+        )
+      : undefined,
+    quickNotes: Array.isArray(req.body.quickNotes)
+      ? req.body.quickNotes.slice(0, 120).map((n) => ({
+          id: sanitizeId(n?.id) || uid('note'),
+          title: str(n?.title, 140),
+          body: str(n?.body, 4000),
+          tag: str(n?.tag, 30) || 'Idea',
+          pinned: bool(n?.pinned, false),
+          updatedAt: str(n?.updatedAt, 40) || new Date().toISOString()
+        })).filter((n) => n.title.length > 0 || n.body.length > 0)
+      : undefined,
+    dailyJournal: req.body.dailyJournal && typeof req.body.dailyJournal === 'object' && !Array.isArray(req.body.dailyJournal)
+      ? Object.fromEntries(
+          Object.entries(req.body.dailyJournal)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'string')
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-400)
+            .map(([k, v]) => [k, str(v, 400)])
+            .filter(([, v]) => v.length > 0)
+        )
+      : undefined,
+    moodLog: req.body.moodLog && typeof req.body.moodLog === 'object' && !Array.isArray(req.body.moodLog)
+      ? Object.fromEntries(
+          Object.entries(req.body.moodLog)
+            .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && ['locked', 'sharp', 'steady', 'tired', 'low'].includes(v))
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-400)
+        )
+      : undefined,
+    accentPreset: req.body.accentPreset !== undefined && ['gold', 'cyan', 'crimson', 'silver'].includes(req.body.accentPreset)
+      ? req.body.accentPreset
+      : undefined,
+    freezeDates: Array.isArray(req.body.freezeDates)
+      ? [...new Set(req.body.freezeDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(-120)
+      : undefined,
+    archivedTodos: Array.isArray(req.body.archivedTodos)
+      ? req.body.archivedTodos.slice(0, 500).map((t) => ({
+          id: sanitizeId(t?.id) || uid('arc'),
+          title: str(t?.title, 220),
+          category: str(t?.category, 40) || 'Life',
+          priority: PRIORITIES.has(t?.priority) ? t.priority : 'standard',
+          completedAt: safeDate(t?.completedAt) || new Date().toISOString().slice(0, 10),
+          focusMins: num(t?.focusMins, 0, 100000, 0),
+          goalId: str(t?.goalId, 64)
+        })).filter((t) => t.title.length > 0)
+      : undefined,
+    scheduleTemplates: Array.isArray(req.body.scheduleTemplates)
+      ? req.body.scheduleTemplates.slice(0, 20).map((tpl) => ({
+          id: sanitizeId(tpl?.id) || uid('tpl'),
+          name: str(tpl?.name, 80),
+          blocks: Array.isArray(tpl?.blocks) ? tpl.blocks.slice(0, 24).map((b) => ({
+            title: str(b?.title, 160),
+            startMin: Math.max(360, Math.min(1380, Math.round(num(b?.startMin, 360, 1380, 540)))),
+            durationMins: Math.max(15, Math.min(480, Math.round(num(b?.durationMins, 15, 480, 60)))),
+            category: str(b?.category, 40) || 'Deep Work'
+          })).filter((b) => b.title.length > 0) : []
+        })).filter((tpl) => tpl.name.length > 0)
+      : undefined,
+    finance: req.body.finance && typeof req.body.finance === 'object' && !Array.isArray(req.body.finance)
+      ? {
+          currency: str(req.body.finance.currency, 8) || '$',
+          monthlySavingsTarget: num(req.body.finance.monthlySavingsTarget, 0, 1e9, 1000),
+          savingsCurrent: num(req.body.finance.savingsCurrent, 0, 1e9, 0),
+          noSpendDays: Array.isArray(req.body.finance.noSpendDays)
+            ? [...new Set(req.body.finance.noSpendDays.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(-365)
+            : [],
+          expenses: Array.isArray(req.body.finance.expenses)
+            ? req.body.finance.expenses.slice(0, 300).map((ex) => ({
+                id: sanitizeId(ex?.id) || uid('exp'),
+                date: safeDate(ex?.date) || new Date().toISOString().slice(0, 10),
+                label: str(ex?.label, 120),
+                amount: num(ex?.amount, 0, 1e8, 0),
+                category: str(ex?.category, 40) || 'General',
+                impulse: bool(ex?.impulse, false)
+              })).filter((ex) => ex.label.length > 0 && ex.amount > 0)
+            : []
+        }
+      : undefined,
     updatedAt: new Date().toISOString()
   });
   try {
@@ -538,6 +712,12 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
       totalFocusMinutes: num(p.meta?.totalFocusMinutes, 0, 1e7, 0),
       focusSessions: num(p.meta?.focusSessions, 0, 1e6, 0),
       soundEnabled: bool(p.meta?.soundEnabled, false),
+      remindersEnabled: bool(p.meta?.remindersEnabled, false),
+      loginLog: p.meta?.loginLog && typeof p.meta.loginLog === 'object' ? p.meta.loginLog : {},
+      timeBlocks: p.meta?.timeBlocks && typeof p.meta.timeBlocks === 'object' ? p.meta.timeBlocks : {},
+      quickNotes: Array.isArray(p.meta?.quickNotes) ? p.meta.quickNotes.slice(0, 120) : [],
+      dailyJournal: p.meta?.dailyJournal && typeof p.meta.dailyJournal === 'object' ? p.meta.dailyJournal : {},
+      moodLog: p.meta?.moodLog && typeof p.meta.moodLog === 'object' ? p.meta.moodLog : {},
       updatedAt: new Date().toISOString()
     };
     await Promise.all([

@@ -113,21 +113,25 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
       <path d="M200 146 L195 137 L186 135 L176 131 L167 132 L176 141 L183 139 L190 145 L195 141 Z M200 146 L205 137 L214 135 L224 131 L233 132 L224 141 L217 139 L210 145 L205 141 Z"
         fill="rgba(${gold},${(0.18 + stats.strength * 0.52).toFixed(2)})" stroke="rgba(${gold},${(0.30 + stats.strength * 0.55).toFixed(2)})" stroke-width="0.6"/>
 
-      <!-- Left & Right Deltoids + Biceps + Forearms + Hands -->
+      <!-- Grounded sculpted deltoid / arm joints (seamless overlap, no dark cracks) -->
       <path d="M159 112 C143 114 134 127 136 146 L151 153 C156 140 158 128 162 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.6 : 1}"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
       <path d="M241 112 C257 114 266 127 264 146 L249 153 C244 140 242 128 238 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.6 : 1}"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
+      <circle cx="144" cy="149" r="7" fill="${pecFill}" opacity="0.85"/>
+      <circle cx="256" cy="149" r="7" fill="${pecFill}" opacity="0.85"/>
 
       <path d="M137 148 C131 164 129 180 133 192 L147 191 C152 178 153 164 151 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
       <path d="M263 148 C269 164 271 180 267 192 L253 191 C248 178 247 164 249 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
+      <ellipse cx="140" cy="192" rx="7" ry="4.5" fill="${pecFill}" opacity="0.85"/>
+      <ellipse cx="260" cy="192" rx="7" ry="4.5" fill="${pecFill}" opacity="0.85"/>
 
       <path d="M133 194 C126 208 122 224 122 239 L132 242 C139 226 144 210 146 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.95"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
       <path d="M267 194 C274 208 278 224 278 239 L268 242 C261 226 256 210 254 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.95"/>
+        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
 
       <!-- Grounded clenched hands -->
       <path d="M121 241 C116 247 115 258 120 264 L128 264 C133 257 134 248 131 242 Z"
@@ -265,7 +269,7 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
   `;
 
   return `
-    <svg viewBox="0 0 400 472" class="w-full h-full max-h-[470px] select-none" role="img" aria-label="Interactive anatomical progress visualizer">
+    <svg viewBox="10 12 380 452" class="w-full h-full max-h-[455px] select-none" role="img" aria-label="Interactive anatomical progress visualizer">
       <defs>
         <filter id="glow-plat" x="-60%" y="-60%" width="220%" height="220%">
           <feGaussianBlur stdDeviation="5" result="blur"/>

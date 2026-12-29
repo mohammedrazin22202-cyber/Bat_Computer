@@ -110,4 +110,25 @@ export class CaveAudio {
       osc.start(t + i * 0.05); osc.stop(t + i * 0.05 + 0.38);
     });
   }
+
+  // Standalone focus-complete chime (works even when rain ambience is muted)
+  focusComplete() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = this.ctx || new AC();
+      if (ctx.state === 'suspended') ctx.resume();
+      const t = ctx.currentTime;
+      [220, 277.18, 329.63].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t + i * 0.14);
+        g.gain.setValueAtTime(0.07, t + i * 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.14 + 0.65);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t + i * 0.14); osc.stop(t + i * 0.14 + 0.7);
+      });
+    } catch (_) {}
+  }
 }

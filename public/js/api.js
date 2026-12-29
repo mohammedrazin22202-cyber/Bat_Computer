@@ -87,15 +87,21 @@ export class SyncClient {
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: body ? JSON.stringify(body) : undefined
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      this.setStatus(this.queue.length ? 'pending' : 'atlas', this.queue.length ? `${this.queue.length} pending` : 'Atlas synced');
-      if (this.queue.length > 0) this.flushQueue();
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.noQueue = res.status >= 400 && res.status < 500;
+        throw err;
+      }
+      this.setStatus(this.queue.length ? 'pending' : 'atlas', this.queue.length ? `${this.queue.length} unsaved` : 'Saved');
       return true;
-    } catch (_) {
-      // Queue mutation for automatic replay when connection returns
+    } catch (e) {
+      if (e.noQueue) {
+        this.setStatus('offline', `Error ${e.message}`);
+        return false;
+      }
       this.queue.push({ method, url, body, ts: Date.now() });
       this.saveQueue();
-      this.setStatus('pending', `Queued (${this.queue.length})`);
+      this.setStatus('pending', `${this.queue.length} unsaved`);
       return false;
     }
   }

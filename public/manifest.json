@@ -1,0 +1,18 @@
+{
+  "name": "Batcomputer — 2027 Life Planner",
+  "short_name": "Batcomputer",
+  "description": "Batman-themed 2027 discipline, time-blocking, habit, goal, and journal operating system.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090a0d",
+  "theme_color": "#090a0d",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
