@@ -1,5 +1,6 @@
 require('dotenv').config();
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const { MongoClient } = require('mongodb');
@@ -35,7 +36,11 @@ app.use('/api/', (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '256kb' }));
+const json256 = express.json({ limit: '256kb' });
+app.use((req, res, next) => {
+  if (req.path === '/api/import') return next();
+  return json256(req, res, next);
+});
 const APP_PASSCODE = (process.env.APP_PASSCODE || '').trim();
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(APP_PASSCODE || 'local-only').digest('hex');
 
@@ -75,11 +80,139 @@ app.post('/api/auth/logout', (_req, res) => {
 });
 
 app.use('/api/', (req, res, next) => {
-  if (!APP_PASSCODE || req.path.startsWith('/auth/')) return next();
+  if (!APP_PASSCODE || req.path.startsWith('/auth/') || req.path === '/quick-add') return next();
   if (!isValidAuthToken(getCookie(req, 'bc_session'))) {
     return res.status(401).json({ error: 'Authentication required.' });
   }
   next();
+});
+
+// Live SSE endpoint for multi-tab / multi-device real-time sync
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ source: 'connected', ts: Date.now() })}\n\n`);
+  sseClients.add(res);
+  req.on('close', () => sseClients.delete(res));
+});
+
+// Automated 30-day backup Time Machine routes
+app.get('/api/backups', (_req, res) => {
+  try {
+    if (!fs.existsSync(BACKUP_DIR)) return res.json({ backups: [] });
+    const list = fs.readdirSync(BACKUP_DIR)
+      .filter((f) => /^snapshot-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+      .sort()
+      .reverse()
+      .map((name) => {
+        const st = fs.statSync(path.join(BACKUP_DIR, name));
+        return { name, date: name.slice(9, 19), sizeBytes: st.size, modifiedAt: st.mtime.toISOString() };
+      });
+    res.json({ backups: list });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list backups.' });
+  }
+});
+
+app.post('/api/backups/now', async (_req, res) => {
+  if (!requireDb(res)) return;
+  const name = await writeDailySnapshot();
+  if (!name) return res.status(500).json({ error: 'Failed to write snapshot.' });
+  res.json({ ok: true, name });
+});
+
+app.post('/api/backups/restore', async (req, res) => {
+  if (!requireDb(res)) return;
+  const name = String(req.body?.name || '');
+  if (!/^snapshot-\d{4}-\d{2}-\d{2}\.json$/.test(name)) return res.status(400).json({ error: 'Invalid snapshot name.' });
+  const fp = path.join(BACKUP_DIR, name);
+  if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Snapshot not found.' });
+  try {
+    const snap = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    await Promise.all([
+      getCollection('todos').deleteMany({}),
+      getCollection('habits').deleteMany({}),
+      getCollection('goals').deleteMany({}),
+      getCollection('reviews').deleteMany({}),
+      getCollection('groceries').deleteMany({}),
+      getCollection('meta').deleteMany({})
+    ]);
+    await Promise.all([
+      snap.todos?.length ? getCollection('todos').insertMany(snap.todos) : Promise.resolve(),
+      snap.habits?.length ? getCollection('habits').insertMany(snap.habits) : Promise.resolve(),
+      snap.goals?.length ? getCollection('goals').insertMany(snap.goals) : Promise.resolve(),
+      snap.reviews?.length ? getCollection('reviews').insertMany(snap.reviews) : Promise.resolve(),
+      snap.groceries?.length ? getCollection('groceries').insertMany(snap.groceries) : Promise.resolve(),
+      getCollection('meta').insertOne({ key: 'planner_meta', ...(snap.meta || {}), updatedAt: new Date().toISOString() })
+    ]);
+    broadcastChange('restore');
+    res.json({ ok: true, restored: name });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to restore snapshot.' });
+  }
+});
+
+// Quick-Add webhook endpoint for iOS Shortcuts / Android Quick Tile / Raycast / CLI
+app.post('/api/quick-add', async (req, res) => {
+  if (!requireDb(res)) return;
+  const expectedToken = (process.env.QUICK_ADD_TOKEN || '').trim();
+  if (expectedToken) {
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : String(req.body?.token || '');
+    const ok = bearer.length === expectedToken.length && crypto.timingSafeEqual(Buffer.from(bearer), Buffer.from(expectedToken));
+    if (!ok) return res.status(401).json({ error: 'Invalid QUICK_ADD_TOKEN.' });
+  } else if (APP_PASSCODE && !isValidAuthToken(getCookie(req, 'bc_session'))) {
+    return res.status(401).json({ error: 'Set QUICK_ADD_TOKEN or authenticate first.' });
+  }
+  const text = str(req.body?.text || '', 500);
+  if (!text) return res.status(400).json({ error: 'Missing "text" field.' });
+  try {
+    const { parseBrainDump } = await import('./public/js/parser.js');
+    const goals = await getCollection('goals').find({}).toArray();
+    const items = parseBrainDump(text, { now: new Date(), goals: goals.map(stripMongoId) });
+    const created = [];
+    const todayKey = new Date().toISOString().slice(0, 10);
+    for (const it of items) {
+      if (it.kind === 'grocery') {
+        const gDoc = { id: uid('groc'), name: it.name, qty: '', category: it.category, checked: false };
+        await getCollection('groceries').insertOne(gDoc);
+        created.push({ kind: 'grocery', title: gDoc.name });
+      } else if (it.kind === 'note') {
+        const meta = await getCollection('meta').findOne({ key: 'planner_meta' });
+        const list = [{ id: uid('note'), title: it.title, body: it.body, tag: it.tag, pinned: false, updatedAt: new Date().toISOString() }, ...(meta?.quickNotes || [])].slice(0, 120);
+        await getCollection('meta').updateOne({ key: 'planner_meta' }, { $set: { quickNotes: list } }, { upsert: true });
+        created.push({ kind: 'note', title: it.title });
+      } else if (it.kind === 'block') {
+        const meta = await getCollection('meta').findOne({ key: 'planner_meta' });
+        const tMap = { ...(meta?.timeBlocks || {}) };
+        tMap[it.date] = [...(tMap[it.date] || []), { id: uid('blk'), title: it.title, startMin: it.startMin, durationMins: it.durationMins, category: it.category, todoId: '', habitId: '', done: false }];
+        await getCollection('meta').updateOne({ key: 'planner_meta' }, { $set: { timeBlocks: tMap } }, { upsert: true });
+        created.push({ kind: 'block', title: it.title, date: it.date });
+      } else if (it.kind === 'habit') {
+        const rx = it.habitKey === 'water' ? /water/i : it.habitKey === 'gym' ? /gym/i : it.habitKey === 'read' ? /read/i : /sleep/i;
+        const allH = await getCollection('habits').find({}).toArray();
+        const h = allH.find((x) => rx.test(x.name || ''));
+        if (h) {
+          const logs = { ...(h.logs || {}) };
+          const step = it.value !== null ? it.value : Number(h.step || 1);
+          logs[todayKey] = it.value !== null ? Math.max(step, Number(logs[todayKey] || 0)) : Number((Number(logs[todayKey] || 0) + step).toFixed(2));
+          await getCollection('habits').updateOne({ id: h.id }, { $set: { logs } });
+          created.push({ kind: 'habit', title: `${h.name}: ${logs[todayKey]}` });
+        }
+      } else if (it.kind === 'task') {
+        const tDoc = { id: uid('todo'), title: it.title, category: it.category, priority: it.priority, status: 'todo', recurrence: it.recurrence, dueDate: it.dueDate, dueTime: '', completed: false, focusMins: 0, estMins: it.estMins || 0, energy: 'deep', goalId: it.goalId || '', subtasks: [], notes: 'Via Quick-Add API', createdAt: todayKey };
+        await getCollection('todos').insertOne(tDoc);
+        created.push({ kind: 'task', title: tDoc.title });
+      }
+    }
+    await touchMeta('quick-add');
+    res.status(201).json({ ok: true, created });
+  } catch (err) {
+    console.error('[BATCOMPUTER] quick-add failed:', err.message);
+    res.status(500).json({ error: 'Quick-add failed.' });
+  }
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -212,6 +345,7 @@ const VALIDATORS = {
       completed: body.completed !== undefined ? bool(body.completed) : undefined,
       focusMins: body.focusMins !== undefined ? num(body.focusMins, 0, 100000, 0) : undefined,
       estMins: body.estMins !== undefined ? num(body.estMins, 0, 1440, 0) : undefined,
+      energy: body.energy !== undefined ? (['deep', 'shallow', 'physical'].includes(body.energy) ? body.energy : 'deep') : undefined,
       goalId: body.goalId !== undefined ? str(body.goalId, 64) : undefined,
       subtasks: body.subtasks !== undefined ? validateSubtasks(body.subtasks) : undefined,
       notes: body.notes !== undefined ? str(body.notes, 1000) : undefined,
@@ -362,13 +496,61 @@ async function seedIfEmpty() {
   return true;
 }
 
-async function touchMeta() {
+// ---------- Live SSE Broadcast + Automated 30-Day Versioned Backups ----------
+const sseClients = new Set();
+function broadcastChange(source = 'mutation') {
+  const payload = `data: ${JSON.stringify({ source, ts: Date.now() })}\n\n`;
+  for (const res of sseClients) {
+    try { res.write(payload); } catch { sseClients.delete(res); }
+  }
+}
+
+const BACKUP_DIR = path.join(__dirname, 'backups');
+async function writeDailySnapshot() {
+  if (!dbConnected || !db) return null;
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const file = path.join(BACKUP_DIR, `snapshot-${dayKey}.json`);
+    const [todos, habits, goals, reviews, groceries, meta] = await Promise.all([
+      getCollection('todos').find({}).toArray(),
+      getCollection('habits').find({}).toArray(),
+      getCollection('goals').find({}).toArray(),
+      getCollection('reviews').find({}).sort({ weekKey: -1 }).toArray(),
+      getCollection('groceries').find({}).toArray(),
+      getCollection('meta').findOne({ key: 'planner_meta' })
+    ]);
+    const payload = {
+      snapshotAt: new Date().toISOString(),
+      todos: todos.map(stripMongoId),
+      habits: habits.map(stripMongoId),
+      goals: goals.map(stripMongoId),
+      reviews: reviews.map(stripMongoId),
+      groceries: groceries.map(stripMongoId),
+      meta: stripMongoId(meta) || {}
+    };
+    fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
+    // Prune to latest 30 snapshots
+    const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^snapshot-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    while (files.length > 30) {
+      const old = files.shift();
+      try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
+    }
+    return path.basename(file);
+  } catch (err) {
+    console.error('[BATCOMPUTER] Snapshot failed:', err.message);
+    return null;
+  }
+}
+
+async function touchMeta(source = 'mutation') {
   if (!dbConnected) return;
   await getCollection('meta').updateOne(
     { key: 'planner_meta' },
     { $set: { updatedAt: new Date().toISOString() } },
     { upsert: true }
   );
+  broadcastChange(source);
 }
 
 function requireDb(res) {
@@ -409,6 +591,8 @@ async function connectMongo() {
     dbConnected = true;
     dbErrorMessage = null;
     const seeded = await seedIfEmpty();
+    await writeDailySnapshot();
+    setInterval(writeDailySnapshot, 12 * 60 * 60 * 1000).unref();
     console.log(`[BATCOMPUTER] MongoDB Atlas connected (db: ${DB_NAME}${seeded ? ', seeded example data' : ''}).`);
   } catch (err) {
     dbConnected = false;
@@ -613,6 +797,137 @@ app.patch('/api/meta', async (req, res) => {
             : []
         }
       : undefined,
+    tonePreset: req.body.tonePreset !== undefined && ['batman', 'alfred', 'minimal'].includes(req.body.tonePreset)
+      ? req.body.tonePreset
+      : undefined,
+    workouts: Array.isArray(req.body.workouts)
+      ? req.body.workouts.slice(0, 200).map((w) => ({
+          id: sanitizeId(w?.id) || uid('wo'),
+          date: safeDate(w?.date) || new Date().toISOString().slice(0, 10),
+          split: ['push', 'pull', 'legs', 'core', 'full'].includes(w?.split) ? w.split : 'full',
+          exercise: str(w?.exercise, 100),
+          sets: Math.max(1, Math.min(30, Math.round(num(w?.sets, 1, 30, 3)))),
+          reps: Math.max(1, Math.min(200, Math.round(num(w?.reps, 1, 200, 10)))),
+          weightKg: Math.max(0, Math.min(600, num(w?.weightKg, 0, 600, 0)))
+        })).filter((w) => w.exercise.length > 0)
+      : undefined,
+    capsules: Array.isArray(req.body.capsules)
+      ? req.body.capsules.slice(0, 60).map((c) => ({
+          id: sanitizeId(c?.id) || uid('cap'),
+          title: str(c?.title, 140),
+          body: str(c?.body, 4000),
+          createdAt: safeDate(c?.createdAt) || new Date().toISOString().slice(0, 10),
+          unlockDate: safeDate(c?.unlockDate) || '2027-12-31'
+        })).filter((c) => c.title.length > 0 && c.body.length > 0)
+      : undefined,
+    decisions: Array.isArray(req.body.decisions)
+      ? req.body.decisions.slice(0, 100).map((d) => ({
+          id: sanitizeId(d?.id) || uid('dec'),
+          date: safeDate(d?.date) || new Date().toISOString().slice(0, 10),
+          revisitDate: safeDate(d?.revisitDate) || '',
+          decision: str(d?.decision, 200),
+          expected: str(d?.expected, 300),
+          confidence: Math.max(0, Math.min(100, Math.round(num(d?.confidence, 0, 100, 70)))),
+          outcome: ['pending', 'right', 'wrong'].includes(d?.outcome) ? d.outcome : 'pending'
+        })).filter((d) => d.decision.length > 0)
+      : undefined,
+    habitStacks: Array.isArray(req.body.habitStacks)
+      ? req.body.habitStacks.slice(0, 20).map((st) => ({
+          id: sanitizeId(st?.id) || uid('stk'),
+          name: str(st?.name, 80),
+          steps: Array.isArray(st?.steps) ? st.steps.slice(0, 10).map((s) => ({
+            id: sanitizeId(s?.id) || uid('ss'),
+            label: str(s?.label, 120),
+            doneDate: safeDate(s?.doneDate)
+          })).filter((s) => s.label.length > 0) : []
+        })).filter((st) => st.name.length > 0)
+      : undefined,
+    deen: req.body.deen && typeof req.body.deen === 'object' && !Array.isArray(req.body.deen)
+      ? {
+          city: str(req.body.deen.city, 80),
+          country: str(req.body.deen.country, 80),
+          method: Math.max(0, Math.min(23, Math.round(num(req.body.deen.method, 0, 23, 2)))),
+          lat: req.body.deen.lat !== null && req.body.deen.lat !== undefined && req.body.deen.lat !== '' && Number.isFinite(Number(req.body.deen.lat)) ? Math.max(-90, Math.min(90, Number(req.body.deen.lat))) : null,
+          lng: req.body.deen.lng !== null && req.body.deen.lng !== undefined && req.body.deen.lng !== '' && Number.isFinite(Number(req.body.deen.lng)) ? Math.max(-180, Math.min(180, Number(req.body.deen.lng))) : null,
+          quranPages: Math.max(0, Math.min(6040, Math.round(num(req.body.deen.quranPages, 0, 6040, 0)))),
+          quranDailyTarget: Math.max(1, Math.min(100, Math.round(num(req.body.deen.quranDailyTarget, 1, 100, 4)))),
+          quranLog: req.body.deen.quranLog && typeof req.body.deen.quranLog === 'object'
+            ? Object.fromEntries(Object.entries(req.body.deen.quranLog).filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort(([a], [b]) => a.localeCompare(b)).slice(-365).map(([k, v]) => [k, Math.max(0, Math.min(604, Math.round(num(v, 0, 604, 0))))]))
+            : {},
+          prayers: req.body.deen.prayers && typeof req.body.deen.prayers === 'object'
+            ? Object.fromEntries(Object.entries(req.body.deen.prayers).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object').sort(([a], [b]) => a.localeCompare(b)).slice(-365).map(([k, v]) => [k, {
+                fajr: ['none', 'prayed', 'jamaah'].includes(v.fajr) ? v.fajr : 'none',
+                dhuhr: ['none', 'prayed', 'jamaah'].includes(v.dhuhr) ? v.dhuhr : 'none',
+                asr: ['none', 'prayed', 'jamaah'].includes(v.asr) ? v.asr : 'none',
+                maghrib: ['none', 'prayed', 'jamaah'].includes(v.maghrib) ? v.maghrib : 'none',
+                isha: ['none', 'prayed', 'jamaah'].includes(v.isha) ? v.isha : 'none',
+                witr: bool(v.witr, false),
+                tahajjud: bool(v.tahajjud, false)
+              }]))
+            : {},
+          adhkar: req.body.deen.adhkar && typeof req.body.deen.adhkar === 'object'
+            ? Object.fromEntries(Object.entries(req.body.deen.adhkar).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(v)).sort(([a], [b]) => a.localeCompare(b)).slice(-120).map(([k, arr]) => [k, arr.slice(0, 20).map((s) => str(s, 40)).filter(Boolean)]))
+            : {},
+          dhikrTotal: req.body.deen.dhikrTotal && typeof req.body.deen.dhikrTotal === 'object'
+            ? Object.fromEntries(Object.entries(req.body.deen.dhikrTotal).filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort(([a], [b]) => a.localeCompare(b)).slice(-365).map(([k, v]) => [k, Math.max(0, Math.min(100000, Math.round(num(v, 0, 100000, 0))))]))
+            : {},
+          fastingDays: Array.isArray(req.body.deen.fastingDays)
+            ? [...new Set(req.body.deen.fastingDays.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(-365)
+            : [],
+          sadaqah: Array.isArray(req.body.deen.sadaqah)
+            ? req.body.deen.sadaqah.slice(0, 200).map((s) => ({
+                id: sanitizeId(s?.id) || uid('sdq'),
+                date: safeDate(s?.date) || new Date().toISOString().slice(0, 10),
+                note: str(s?.note, 180),
+                amount: Math.max(0, num(s?.amount, 0, 1e8, 0))
+              })).filter((s) => s.note.length > 0)
+            : [],
+          duas: Array.isArray(req.body.deen.duas)
+            ? req.body.deen.duas.slice(0, 100).map((d) => ({
+                id: sanitizeId(d?.id) || uid('dua'),
+                text: str(d?.text, 300),
+                answered: bool(d?.answered, false),
+                createdAt: safeDate(d?.createdAt) || new Date().toISOString().slice(0, 10)
+              })).filter((d) => d.text.length > 0)
+            : [],
+          shukr: req.body.deen.shukr && typeof req.body.deen.shukr === 'object'
+            ? Object.fromEntries(Object.entries(req.body.deen.shukr).filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort(([a], [b]) => a.localeCompare(b)).slice(-365).map(([k, v]) => [k, str(v, 300)]).filter(([, v]) => v.length > 0))
+            : {}
+        }
+      : undefined,
+    protocols: Array.isArray(req.body.protocols)
+      ? req.body.protocols.slice(0, 40).map((p) => ({
+          id: sanitizeId(p?.id) || uid('proto'),
+          name: str(p?.name, 80),
+          trigger: str(p?.trigger, 140),
+          note: str(p?.note, 300),
+          severity: ['calm', 'amber', 'crimson'].includes(p?.severity) ? p.severity : 'amber',
+          actions: {
+            reschedule: ['none', 'standard', 'standard_high', 'non_critical', 'all'].includes(p?.actions?.reschedule) ? p.actions.reschedule : 'none',
+            moveDays: Math.max(1, Math.min(14, Math.round(num(p?.actions?.moveDays, 1, 14, 1)))),
+            floorMode: bool(p?.actions?.floorMode, false),
+            exitFloorMode: bool(p?.actions?.exitFloorMode, false),
+            freezeStreak: bool(p?.actions?.freezeStreak, false),
+            nightWatch: bool(p?.actions?.nightWatch, false),
+            stopFocus: bool(p?.actions?.stopFocus, false),
+            logWater: bool(p?.actions?.logWater, false),
+            setMood: ['', 'locked', 'sharp', 'steady', 'tired', 'low'].includes(p?.actions?.setMood) ? (p.actions.setMood || '') : '',
+            addBlockTitle: str(p?.actions?.addBlockTitle, 100),
+            addBlockMins: Math.max(0, Math.min(240, Math.round(num(p?.actions?.addBlockMins, 0, 240, 0)))),
+            addBlockCategory: str(p?.actions?.addBlockCategory, 40) || 'Personal'
+          }
+        })).filter((p) => p.name.length > 0)
+      : undefined,
+    protocolLog: Array.isArray(req.body.protocolLog)
+      ? req.body.protocolLog.slice(0, 120).map((l) => ({
+          id: sanitizeId(l?.id) || uid('plog'),
+          protocolId: str(l?.protocolId, 64),
+          name: str(l?.name, 80),
+          date: safeDate(l?.date) || new Date().toISOString().slice(0, 10),
+          at: str(l?.at, 40),
+          summary: str(l?.summary, 240)
+        }))
+      : undefined,
     updatedAt: new Date().toISOString()
   });
   try {
@@ -622,6 +937,7 @@ app.patch('/api/meta', async (req, res) => {
       { upsert: true, returnDocument: 'after' }
     );
     res.json(stripMongoId(result));
+    broadcastChange('meta');
   } catch (err) {
     console.error('[BATCOMPUTER] PATCH /api/meta failed:', err.message);
     res.status(500).json({ error: 'Failed to update meta.' });
@@ -713,11 +1029,30 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
       focusSessions: num(p.meta?.focusSessions, 0, 1e6, 0),
       soundEnabled: bool(p.meta?.soundEnabled, false),
       remindersEnabled: bool(p.meta?.remindersEnabled, false),
+      nonNegotiableId: str(p.meta?.nonNegotiableId, 64),
+      floorModeDate: str(p.meta?.floorModeDate, 16),
+      codeRules: Array.isArray(p.meta?.codeRules) ? p.meta.codeRules.slice(0, 12) : [],
+      contingencies: Array.isArray(p.meta?.contingencies) ? p.meta.contingencies.slice(0, 20) : [],
+      dailyPacts: p.meta?.dailyPacts && typeof p.meta.dailyPacts === 'object' ? p.meta.dailyPacts : {},
+      disciplineLog: p.meta?.disciplineLog && typeof p.meta.disciplineLog === 'object' ? p.meta.disciplineLog : {},
+      freezeDates: Array.isArray(p.meta?.freezeDates) ? p.meta.freezeDates.slice(0, 120) : [],
+      archivedTodos: Array.isArray(p.meta?.archivedTodos) ? p.meta.archivedTodos.slice(0, 500) : [],
+      scheduleTemplates: Array.isArray(p.meta?.scheduleTemplates) ? p.meta.scheduleTemplates.slice(0, 20) : [],
+      finance: p.meta?.finance && typeof p.meta.finance === 'object' ? p.meta.finance : { currency: '$', monthlySavingsTarget: 1000, savingsCurrent: 0, noSpendDays: [], expenses: [] },
       loginLog: p.meta?.loginLog && typeof p.meta.loginLog === 'object' ? p.meta.loginLog : {},
       timeBlocks: p.meta?.timeBlocks && typeof p.meta.timeBlocks === 'object' ? p.meta.timeBlocks : {},
       quickNotes: Array.isArray(p.meta?.quickNotes) ? p.meta.quickNotes.slice(0, 120) : [],
       dailyJournal: p.meta?.dailyJournal && typeof p.meta.dailyJournal === 'object' ? p.meta.dailyJournal : {},
       moodLog: p.meta?.moodLog && typeof p.meta.moodLog === 'object' ? p.meta.moodLog : {},
+      tonePreset: ["batman", "alfred", "minimal"].includes(p.meta?.tonePreset) ? p.meta.tonePreset : "batman",
+      accentPreset: ["gold", "cyan", "crimson", "silver"].includes(p.meta?.accentPreset) ? p.meta.accentPreset : "gold",
+      workouts: Array.isArray(p.meta?.workouts) ? p.meta.workouts.slice(0, 200) : [],
+      capsules: Array.isArray(p.meta?.capsules) ? p.meta.capsules.slice(0, 60) : [],
+      decisions: Array.isArray(p.meta?.decisions) ? p.meta.decisions.slice(0, 100) : [],
+      habitStacks: Array.isArray(p.meta?.habitStacks) ? p.meta.habitStacks.slice(0, 20) : [],
+      ...(p.meta?.deen && typeof p.meta.deen === "object" ? { deen: p.meta.deen } : {}),
+      protocols: Array.isArray(p.meta?.protocols) ? p.meta.protocols.slice(0, 40) : [],
+      protocolLog: Array.isArray(p.meta?.protocolLog) ? p.meta.protocolLog.slice(0, 120) : [],
       updatedAt: new Date().toISOString()
     };
     await Promise.all([
@@ -795,6 +1130,7 @@ for (const name of Object.keys(VALIDATORS)) {
       if (!result) return res.status(404).json({ error: `Item not found in ${name}.` });
       await touchMeta();
       res.json(stripMongoId(result));
+    broadcastChange('meta');
     } catch (err) {
       console.error(`[BATCOMPUTER] PATCH /api/${name}/${id} failed:`, err.message);
       res.status(500).json({ error: `Failed to update item in ${name}.` });
