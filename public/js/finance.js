@@ -40,7 +40,7 @@ export function renderFinanceView(state, todayKey, esc, ICONS, svgRing) {
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="panel p-4 flex items-center gap-3">
-          ${svgRing(fs.pct, 52, 4.5, fs.pct >= 100 ? 'var(--ok)' : 'var(--amber)')}
+          ${svgRing(fs.pct, 58, 5, fs.pct >= 100 ? 'var(--ok)' : 'var(--amber)')}
           <div>
             <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Savings Pace</p>
             <p class="display text-lg font-bold text-[var(--text)]">${esc(fs.currency)}${fs.current.toLocaleString()}</p>
@@ -67,9 +67,12 @@ export function renderFinanceView(state, todayKey, esc, ICONS, svgRing) {
       <section class="panel p-4 space-y-3">
         <form id="fin-add-expense" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
           <input name="label" required placeholder="Expense (e.g. Coffee, Protein tub)" class="field px-3 py-2 text-xs sm:col-span-4" />
-          <input name="amount" type="number" step="0.01" min="0.01" required placeholder="Amount" class="field px-3 py-2 text-xs mono sm:col-span-2" />
+          <div class="relative sm:col-span-2">
+            <span class="mono text-xs text-[var(--text-dim)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">${esc(fs.currency)}</span>
+            <input name="amount" type="number" step="0.01" min="0.01" required placeholder="0.00" class="field w-full pl-6 pr-2.5 py-2 text-xs mono" />
+          </div>
           <select name="category" class="field px-2.5 py-2 text-xs sm:col-span-2"><option>Food</option><option>Fitness</option><option>Gear</option><option>Transport</option><option>Fun</option><option>General</option></select>
-          <label class="inline-flex items-center gap-1.5 text-xs text-[var(--text-sec)] sm:col-span-2 cursor-pointer"><input type="checkbox" name="impulse" /> Impulse?</label>
+          <label class="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md border border-[var(--line)] bg-[var(--card-soft)] text-xs text-[var(--text-sec)] sm:col-span-2 cursor-pointer hover:border-[var(--crimson-line)]"><input type="checkbox" name="impulse" /> Impulse</label>
           <button type="submit" class="btn-primary px-3 py-2 text-xs sm:col-span-2">Log Spend</button>
         </form>
 

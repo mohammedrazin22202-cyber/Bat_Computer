@@ -10,6 +10,11 @@ import {
 } from '../public/js/parser.js';
 import { computeCorrelations, computeWeeklyDigest } from '../public/js/insights-engine.js';
 import { computeFinanceStats } from '../public/js/finance.js';
+import { parseIcsEvents, exportBlocksToIcs, autoPlanDay } from '../public/js/calendar-ics.js';
+import { computeWorkoutStats } from '../public/js/workout.js';
+import { computeMementoMori, computeSeasonRank } from '../public/js/rpg-vault.js';
+import { computeQiblaBearing, computePrayerStreak, getNextPrayer } from '../public/js/deen.js';
+import { DEFAULT_PROTOCOLS, previewProtocol, applyProtocolToState } from '../public/js/protocols.js';
 
 test('parseTimeToMin parses 12h and 24h formats', () => {
   assert.equal(parseTimeToMin('gym 6pm'), 18 * 60);
@@ -97,4 +102,88 @@ test('computeCorrelations and computeWeeklyDigest handle sparse state honestly',
   assert.ok(corrs.length >= 1);
   assert.equal(digest.focusHours, '2.0');
   assert.ok(digest.orders.length >= 1);
+});
+
+test('calendar-ics round-trips timed events cleanly', () => {
+  const ics = exportBlocksToIcs({
+    '2027-01-10': [{ id: 'b1', title: 'Deep Work Sprint', startMin: 540, durationMins: 90, category: 'Deep Work' }]
+  });
+  const parsed = parseIcsEvents(ics);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].date, '2027-01-10');
+  assert.equal(parsed[0].title, 'Deep Work Sprint');
+  assert.equal(parsed[0].startMin, 540);
+  assert.equal(parsed[0].durationMins, 90);
+});
+
+test('autoPlanDay avoids busy slots and honors energy windows', () => {
+  const added = autoPlanDay({
+    dateKey: '2027-01-10',
+    existingBlocks: [{ id: 'busy', startMin: 540, durationMins: 60, todoId: '' }],
+    tasks: [
+      { id: 't1', title: 'Deep Task', priority: 'critical', energy: 'deep', estMins: 60, completed: false, dueDate: '2027-01-10' },
+      { id: 't2', title: 'Gym Session', priority: 'standard', energy: 'physical', estMins: 60, completed: false, dueDate: '2027-01-10' }
+    ]
+  });
+  assert.equal(added.length, 2);
+  assert.equal(added[0].startMin, 600); // placed right after busy 09:00-10:00
+  assert.equal(added[1].startMin, 1020); // placed in physical 17:00 window
+});
+
+test('computeWorkoutStats detects PRs and volume', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const st = computeWorkoutStats([
+    { date: today, split: 'push', exercise: 'Bench Press', sets: 3, reps: 8, weightKg: 70 },
+    { date: today, split: 'push', exercise: 'Bench Press', sets: 3, reps: 5, weightKg: 80 }
+  ]);
+  assert.equal(st.prs[0].weightKg, 80);
+  assert.equal(st.count14d, 2);
+  assert.ok(st.totalVolume > 2000);
+});
+
+test('computeMementoMori and computeSeasonRank produce honest stats', () => {
+  const mm = computeMementoMori(new Date(2027, 0, 1), { title: 'Run Half Marathon', deadline: '2027-06-01' });
+  assert.ok(mm.saturdays >= 50 && mm.saturdays <= 53);
+  assert.equal(mm.pctLeft, 100);
+  const sr = computeSeasonRank({ todos: [{ completed: true }], goals: [], meta: { totalFocusMinutes: 180, archivedTodos: [], workouts: [{}] } }, { saved30: 10 });
+  assert.ok(sr.xp > 0);
+  assert.ok(sr.rank.length > 0);
+});
+
+test('deen helpers compute Qibla bearing, prayer streak, and next prayer', () => {
+  // Mumbai (19.0760, 72.8777) -> Kaaba is roughly WNW (~280 deg)
+  const bearing = computeQiblaBearing(19.0760, 72.8777);
+  assert.ok(bearing > 270 && bearing < 290, `Expected ~280 deg, got ${bearing}`);
+  assert.equal(computeQiblaBearing(null, null), null);
+  const streak = computePrayerStreak({
+    '2026-12-27': { fajr: 'prayed', dhuhr: 'jamaah', asr: 'prayed', maghrib: 'prayed', isha: 'prayed' },
+    '2026-12-28': { fajr: 'prayed', dhuhr: 'prayed', asr: 'prayed', maghrib: 'prayed', isha: 'jamaah' },
+    '2026-12-29': { fajr: 'prayed', dhuhr: 'none', asr: 'none', maghrib: 'none', isha: 'none' }
+  }, '2026-12-29');
+  assert.equal(streak, 2);
+  const np = getNextPrayer({ Fajr: '05:30', Dhuhr: '12:30', Asr: '15:45', Maghrib: '18:05', Isha: '19:20' }, new Date(2026, 11, 29, 13, 0));
+  assert.equal(np.name, 'Asr');
+  assert.equal(np.time, '15:45');
+});
+
+test('headache protocol moves only moderate/low tasks and saves revert snapshot', () => {
+  const headache = DEFAULT_PROTOCOLS.find((p) => p.id === 'proto-headache');
+  const state = {
+    todos: [
+      { id: 't-crit', title: 'Urgent production fix', priority: 'critical', completed: false, dueDate: '2026-12-29' },
+      { id: 't-std', title: 'Clean inbox', priority: 'standard', completed: false, dueDate: '2026-12-29' },
+      { id: 't-high', title: 'Client deck', priority: 'high', completed: false, dueDate: '2026-12-29' }
+    ],
+    meta: { floorModeDate: '', freezeDates: [], moodLog: {}, timeBlocks: {} }
+  };
+  const prev = previewProtocol(headache, state, '2026-12-29');
+  assert.equal(prev.todosToMove.length, 1);
+  assert.equal(prev.todosToMove[0].id, 't-std');
+  const res = applyProtocolToState(headache, state, '2026-12-29', 690);
+  assert.equal(state.todos.find((t) => t.id === 't-std').dueDate, '2026-12-30');
+  assert.equal(state.todos.find((t) => t.id === 't-crit').dueDate, '2026-12-29');
+  assert.equal(state.todos.find((t) => t.id === 't-high').dueDate, '2026-12-29');
+  assert.equal(state.meta.floorModeDate, '2026-12-29');
+  assert.equal(res.addedBlock.durationMins, 60);
+  assert.equal(res.movedTodos[0].oldDueDate, '2026-12-29');
 });

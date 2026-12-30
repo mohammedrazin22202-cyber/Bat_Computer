@@ -14,6 +14,31 @@ import { computeCorrelations, computeWeeklyDigest, fetchAiCoachDigest, getStored
 import { renderFinanceView } from './finance.js';
 import { renderArchiveView, openMorningBriefing, openEveningDebrief, openOverdueTriage } from './rituals.js';
 import { createShortcutHandler } from './shortcuts.js';
+import { AmbienceMixer } from './audio-mixer.js';
+import { getTone, speakBriefing } from './tone.js';
+import { parseIcsEvents, exportBlocksToIcs, autoPlanDay } from './calendar-ics.js';
+import { computeWorkoutStats, renderWorkoutLogger } from './workout.js';
+import { openSosShield, openFocusCockpit } from './sos-cockpit.js';
+import {
+  computeMementoMori, renderBossFightView, renderHabitStacksPanel,
+  renderVaultView, openWrappedModal, openCaseFileModal
+} from './rpg-vault.js';
+import {
+  defaultDeen, getCachedPrayerTimes, fetchPrayerTimes, renderDeenView, DHIKR_PRESETS
+} from './deen.js';
+import {
+  DEFAULT_PROTOCOLS, previewProtocol, applyProtocolToState, renderProtocolsView
+} from './protocols.js';
+
+const tasbihState = { presetId: 'subhan', count: 0 };
+let cachedPrayerTimings = null;
+let lastProtocolBackup = null;
+
+const mixer = new AmbienceMixer();
+let mixerOpen = false;
+let tonePreset = localStorage.getItem('batcomputer_tone') || 'batman';
+let speechRec = null;
+let sseSource = null;
 
 const ACCENT_KEY = 'batcomputer_accent';
 const DEFAULT_SCHED_TEMPLATES = [
@@ -650,7 +675,7 @@ function confirmDialog(title, message, confirmLabel = 'Confirm') {
     root.innerHTML = `<div id="cf-bg" class="fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(0,0,0,0.62);backdrop-filter:blur(4px);">
       <div class="panel w-full max-w-sm p-5 space-y-4">
         <h3 class="display text-base font-bold text-[var(--text)]">${esc(title)}</h3>
-        <p class="text-sm text-[var(--text-sec)] leading-relaxed">${esc(message)}</p>
+        <p class="text-sm text-[var(--text-sec)] leading-relaxed whitespace-pre-line">${esc(message)}</p>
         <div class="flex justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
           <button id="cf-no" class="btn-secondary px-3.5 py-2 text-xs">Cancel</button>
           <button id="cf-yes" class="btn-danger px-3.5 py-2 text-xs">${esc(confirmLabel)}</button>
@@ -881,15 +906,19 @@ function renderHeader() {
         </button>
 
         <div class="rail-pair grid grid-cols-2 gap-1.5">
-          <button id="btn-rain" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Toggle Batcave rain ambience">
+          <button id="btn-rain" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${mixer.active || caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Open 4-Channel Ambience Mixer">
             ${ICONS.rain}
-            <span class="rail-label">${caveAudio.active ? 'On' : 'Rain'}</span>
+            <span class="rail-label">${mixer.active ? 'Mix On' : 'Audio'}</span>
           </button>
           <button id="btn-focus" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
             ${ICONS.timer}
             <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Timer'}</span>
           </button>
         </div>
+
+        <button id="btn-sos" class="btn-danger w-full px-2.5 py-1.5 text-[11px] justify-center gap-1.5" title="Break Glass Impulse Shield (60s urge-surf)">
+          <span>Break Glass · SOS</span>
+        </button>
 
         <div class="rail-meta flex items-center justify-between gap-1 px-1 pt-0.5">
           <span class="mono text-[9.5px] text-[var(--text-dim)] uppercase tracking-wider">Accent</span>
@@ -968,6 +997,22 @@ function renderOverview() {
   return `
     <div class="space-y-3.5 fade-in">
       <!-- Clean Unified Header Row (no Scotch-tape gradient, matching metric sizes!) -->
+      ${(() => {
+        const mm = computeMementoMori(new Date(), state.goals[0]);
+        const tn = getTone(tonePreset);
+        return `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1 mono text-[10.5px] text-[var(--text-sec)]">
+          <span>${esc(tn.greeting())} · <strong class="text-[var(--amber)]">${mm.saturdays} Saturdays left</strong> in 2027 · ${mm.pctLeft}% ahead</span>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="mode-bar">
+              ${['batman', 'alfred', 'minimal'].map((t) => `<button type="button" data-tone-pick="${t}" class="btn-mode capitalize ${tonePreset === t ? 'active' : ''}">${t}</button>`).join('')}
+            </div>
+            <button type="button" id="btn-goto-deen" class="btn-util px-2.5 py-1 text-[10.5px] text-emerald-300" title="Deen & Reflection (Salah, Quran, Tasbih)">Deen</button>
+            <button type="button" id="btn-goto-protocols" class="btn-util px-2.5 py-1 text-[10.5px] text-[var(--amber)]" title="Contingency Protocols (automated overrides)">Protocols</button>
+            <button type="button" id="btn-speak-brief" class="btn-util px-2.5 py-1 text-[10.5px]" title="Spoken Morning Briefing (Alt+B)">Speak</button>
+          </div>
+        </div>`;
+      })()}
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p class="mono text-[11px] text-[var(--text-sec)]">Gotham · ${esc(formatShortDate(new Date()))} · ${esc(vuln.verdict)}</p>
@@ -1028,7 +1073,9 @@ function renderOverview() {
       <div class="space-y-1.5">
         <form id="form-clear-head" class="clear-head-bar">
           <span class="mono text-[10px] uppercase tracking-[0.14em] text-[var(--amber)] shrink-0 hidden sm:inline">Clear Your Head</span>
+          <span class="h-4 w-px bg-[var(--line)] hidden sm:inline shrink-0"></span>
           <input id="clear-head-input" placeholder="e.g. gym 6pm 90m, buy eggs, idea: dark UI, ship API every weekday !high #app" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none py-1.5" autocomplete="off" />
+          <button type="button" id="btn-voice-mic" class="btn-icon mic-btn shrink-0" title="Speak to Alfred (Voice Capture)" aria-label="Voice capture"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
           <button type="submit" class="btn-primary px-3.5 py-1.5 text-xs shrink-0">Sort →</button>
         </form>
         <div id="sort-preview-row" class="sort-preview-row hidden"></div>
@@ -1081,7 +1128,7 @@ function renderOverview() {
               <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Habits (${st.habitPct}% last 7d)${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
               <div class="flex items-center gap-2 flex-wrap">
                 ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]">Save ${esc(r.habit.name)}</button>`).join('')}
-                <button id="btn-floor-mode" class="mono text-[11px] ${disc.floorMode ? 'text-[var(--amber)]' : 'text-[var(--text-dim)] hover:text-[var(--text)]'} cursor-pointer">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
+                <button id="btn-floor-mode" class="btn-util px-2 py-0.5 text-[10.5px] ${disc.floorMode ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
                 <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Weekly grid →</button>
               </div>
             </div>
@@ -1272,10 +1319,10 @@ function renderOverview() {
             </div>
           </div>
           <div class="overflow-x-auto scroll-thin pb-1">
-            <div class="grid grid-flow-col grid-rows-7 gap-1 w-max">
+            <div class="grid grid-flow-col grid-rows-7 gap-1.5 w-full">
               ${hmCells.map((c) => {
                 const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.30)' : c.ratio < 1 ? 'rgba(244,196,48,0.62)' : 'var(--amber)';
-                return `<button type="button" data-open-day="${c.k}" class="hm-cell w-3.5 h-3.5 border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
+                return `<button type="button" data-open-day="${c.k}" class="hm-cell aspect-square w-full min-w-[16px] border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
               }).join('')}
             </div>
           </div>
@@ -1298,7 +1345,7 @@ function renderOverview() {
           </div>
           <button id="btn-add-reflex" class="btn-secondary px-3 py-1.5 text-xs">+ Add Rule</button>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           ${rules.map((c) => `
             <div class="panel-interactive p-3 flex items-start justify-between gap-2">
               <div class="space-y-1 text-xs leading-snug">
@@ -1352,6 +1399,12 @@ function renderTodoCard(t, isBoard = false) {
           ${Array.isArray(t.subtasks) && t.subtasks.length ? `<span class="chip">${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps</span>` : ''}
           ${Number(t.focusMins || 0) > 0 ? `<span class="mono text-[11px] text-[var(--accent)]">${t.focusMins}m focus</span>` : ''}
         </div>
+        ${isBoard ? `<div class="flex items-center gap-1 pt-1.5">
+          <button data-cycle-status="${t.id}" class="btn-util px-1.5 py-0.5 text-[10px] lg:hidden" title="Move column">Move →</button>
+          ${!t.completed ? `<button data-focus-todo="${t.id}" class="btn-icon p-1" title="Start focus timer">${ICONS.timer}</button>` : ''}
+          <button data-edit-todo="${t.id}" class="btn-icon p-1" title="Edit">${ICONS.edit}</button>
+          <button data-del-todo="${t.id}" class="btn-icon btn-icon-danger p-1" title="Delete">${ICONS.trash}</button>
+        </div>` : ''}
         ${!isBoard && Array.isArray(t.subtasks) && t.subtasks.length ? `
           <div class="pt-1 space-y-1">
             ${t.subtasks.map((st) => `
@@ -1364,8 +1417,7 @@ function renderTodoCard(t, isBoard = false) {
         ` : ''}
         ${!isBoard && t.notes ? `<p class="text-xs text-[var(--text-secondary)]">${esc(t.notes)}</p>` : ''}
       </div>
-      <div class="flex items-center gap-0.5 shrink-0">
-        ${isBoard ? `<button data-cycle-status="${t.id}" class="btn-util px-1.5 py-0.5 text-[10px] lg:hidden" title="Move column">Move →</button>` : ''}
+      <div class="flex items-center gap-0.5 shrink-0 ${isBoard ? 'hidden' : ''}">
         ${!t.completed ? `<button data-focus-todo="${t.id}" class="btn-icon p-1.5" title="Start focus timer">${ICONS.timer}</button>` : ''}
         <button data-edit-todo="${t.id}" class="btn-icon p-1.5" title="Edit">${ICONS.edit}</button>
         <button data-del-todo="${t.id}" class="btn-icon btn-icon-danger p-1.5" title="Delete">${ICONS.trash}</button>
@@ -1617,8 +1669,8 @@ function renderHabits() {
                     <div class="inline-flex items-center gap-0.5">
                       <button data-move-habit="${h.id}" data-dir="-1" class="btn-icon p-1 text-[10px]" title="Move up">↑</button>
                       <button data-move-habit="${h.id}" data-dir="1" class="btn-icon p-1 text-[10px]" title="Move down">↓</button>
-                      <button data-pause-habit="${h.id}" class="btn-util px-1.5 py-0.5 text-[10px]" title="Pause/Resume habit">${h.paused ? 'Resume' : 'Pause'}</button>
-                      <button data-log-habit="${h.id}" data-log-date="${todayKey}" class="btn-secondary px-2 py-1 text-[11px]">Log</button>
+                      <button data-pause-habit="${h.id}" class="btn-util px-2 h-7 text-[10.5px]" title="Pause/Resume habit">${h.paused ? 'Resume' : 'Pause'}</button>
+                      <button data-log-habit="${h.id}" data-log-date="${todayKey}" class="btn-secondary px-2.5 h-7 text-[11px]">Log</button>
                       <button data-edit-habit="${h.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
                       <button data-del-habit="${h.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
                     </div>
@@ -1629,6 +1681,7 @@ function renderHabits() {
           </table>
         </div>
       </section>
+      ${renderHabitStacksPanel(state, todayKey, esc, ICONS)}
     </div>
   `;
 }
@@ -1680,17 +1733,17 @@ function renderGoalsMindMap() {
               <text y="76" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9">${esc(g.category || 'Goal')}</text>
             </g>
             ${msList.map((m, mi) => {
-              const mx = isTop ? (gx + (mi === 0 ? -136 : 136)) : (gx + (isRight ? 132 : -132));
+              const mx = isTop ? (gx + (mi === 0 ? -158 : 158)) : (gx + (isRight ? 150 : -150));
               const my = isTop ? (gy - 16) : (gy - 18 + mi * 34);
-              const mShort = m.title.length > 19 ? `${m.title.slice(0, 17)}…` : m.title;
+              const mShort = m.title.length > 26 ? `${m.title.slice(0, 24)}…` : m.title;
               const lx1 = isTop ? (gx + (mi === 0 ? -46 : 46)) : (gx + (isRight ? 46 : -46));
-              const lx2 = isTop ? (mx + (mi === 0 ? 64 : -64)) : (mx + (isRight ? -64 : 64));
+              const lx2 = isTop ? (mx + (mi === 0 ? 78 : -78)) : (mx + (isRight ? -78 : 78));
               return `
                 <line x1="${lx1}" y1="${gy}" x2="${lx2}" y2="${my}" stroke="${m.done ? 'rgba(74,222,128,0.45)' : 'rgba(148,163,184,0.32)'}" stroke-width="1" />
                 <g class="mm-ms-pill" data-toggle-ms="${g.id}" data-ms-id="${m.id}">
                   <title>${esc(m.title)} (click to toggle)</title>
-                  <rect x="${mx - 64}" y="${my - 12}" width="128" height="24" rx="6" fill="rgba(15,17,22,0.96)" stroke="${m.done ? '#4ade80' : 'rgba(148,163,184,0.32)'}" />
-                  <text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="${m.done ? '#4ade80' : '#cbd5e1'}" font-family="JetBrains Mono, monospace" font-size="9">${esc(m.done ? '✓ ' : '')}${esc(mShort)}</text>
+                  <rect x="${mx - 78}" y="${my - 12}" width="156" height="24" rx="6" fill="rgba(15,17,22,0.96)" stroke="${m.done ? '#4ade80' : 'rgba(148,163,184,0.32)'}" />
+                  <text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="${m.done ? '#4ade80' : '#cbd5e1'}" font-family="JetBrains Mono, monospace" font-size="8.8">${esc(m.done ? '✓ ' : '')}${esc(mShort)}</text>
                 </g>
               `;
             }).join('')}
@@ -1719,12 +1772,13 @@ function renderGoals() {
           <div class="mode-bar">
             <button data-goals-view="cards" class="btn-mode ${goalsView === 'cards' ? 'active' : ''}">Cards</button>
             <button data-goals-view="map" class="btn-mode ${goalsView === 'map' ? 'active' : ''}">Mind-Map</button>
+            <button data-goals-view="boss" class="btn-mode ${goalsView === 'boss' ? 'active' : ''}">Boss Fight</button>
           </div>
           <button id="btn-new-goal" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add goal</button>
         </div>
       </div>
 
-      ${goalsView === 'map' ? renderGoalsMindMap() : `
+      ${goalsView === 'map' ? renderGoalsMindMap() : goalsView === 'boss' ? renderBossFightView(state, esc, daysUntil) : `
       <div class="grid grid-cols-1 gap-4">
         ${state.goals.map((g) => {
           const target = Math.max(1, Number(g.target || 1));
@@ -1959,14 +2013,16 @@ function renderGroceries() {
     .sort((a, b) => Number(a.checked) - Number(b.checked));
 
   const row = (g) => `
-    <div class="panel-inset px-3.5 py-2.5 flex items-center gap-3 ${g.checked ? 'opacity-55' : ''}">
+    <div class="panel-inset px-3.5 py-2.5 flex items-center gap-3 ${g.checked ? 'opacity-70' : ''}">
       <button data-toggle-groc="${g.id}" class="check ${g.checked ? 'on' : ''}">${g.checked ? ICONS.check : ''}</button>
       <div class="flex-1 min-w-0">
-        <p class="text-sm truncate ${g.checked ? 'line-through text-[var(--text-muted)]' : ''}">${esc(g.name)}</p>
-        <p class="text-[11px] text-[var(--text-muted)]">${g.qty ? `${esc(g.qty)} · ` : ''}${esc(g.category || 'Other')}</p>
+        <p class="text-sm leading-snug ${g.checked ? 'line-through' : 'text-[var(--text)]'}">${esc(g.name)}</p>
+        <p class="text-[11px] text-[var(--text-sec)]">${g.qty ? `${esc(g.qty)} · ` : ''}${esc(g.category || 'Other')}</p>
       </div>
-      <button data-edit-groc="${g.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
-      <button data-del-groc="${g.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+      <div class="flex items-center gap-1 shrink-0">
+        <button data-edit-groc="${g.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
+        <button data-del-groc="${g.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+      </div>
     </div>
   `;
 
@@ -2010,7 +2066,7 @@ function renderGroceries() {
 
       ${groceryView === 'list'
         ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${filtered.length ? filtered.map(row).join('') : `<p class="sm:col-span-2 text-center text-sm text-[var(--text-muted)] py-8">List is empty.</p>`}</div>`
-        : `<div class="grid grid-cols-1 md:grid-cols-3 gap-3">${cats.slice(1).map((c) => {
+        : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cats.slice(1).map((c) => {
             const list = filtered.filter((g) => (g.category || 'Other') === c);
             if (!list.length) return '';
             return `<div class="space-y-2"><p class="text-xs font-semibold text-[var(--text-secondary)] px-1">${c} (${list.length})</p>${list.map(row).join('')}</div>`;
@@ -2053,6 +2109,7 @@ function loadFocusState() {
 function stopFocus() {
   if (focus.timer) { clearInterval(focus.timer); focus.timer = null; }
   focus.endAt = 0;
+  document.title = 'Batcomputer — 2027';
   saveFocusState();
 }
 function startFocus(todoId = null, resuming = false) {
@@ -2066,6 +2123,7 @@ function startFocus(todoId = null, resuming = false) {
       const left = Math.max(0, Math.ceil((focus.endAt - Date.now()) / 1000));
       focus.remainingSec = left;
       if (left > 0) {
+        document.title = `${formatTimer(left)} · Batcomputer`;
         renderFocus();
       } else {
         stopFocus(); focus.running = false;
@@ -2107,7 +2165,7 @@ function renderFocus() {
     <div class="fixed bottom-4 left-4 z-40 w-[290px] panel p-4 space-y-3 fade-in" style="box-shadow:var(--shadow-md);">
       <div class="flex items-center justify-between">
         <span class="text-xs font-semibold">Focus timer</span>
-        <div class="flex gap-1"><button id="f-min" class="btn-icon px-2 py-0.5 text-xs">_</button><button id="f-close" class="btn-icon p-1">${ICONS.x}</button></div>
+        <div class="flex gap-1"><button id="f-cockpit" class="btn-util px-2 py-0.5 text-[10px]" title="Full-Screen Mission Cockpit">Cockpit</button><button id="f-min" class="btn-icon px-2 py-0.5 text-xs">_</button><button id="f-close" class="btn-icon p-1">${ICONS.x}</button></div>
       </div>
       <div class="flex gap-1">${Object.entries(FOCUS_MODES).map(([k, v]) => `<button data-f-mode="${k}" class="px-2 py-1 rounded text-[11px] border cursor-pointer ${focus.mode === k ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border)] text-[var(--text-muted)]'}">${v.mins}m</button>`).join('')}</div>
       <div class="flex items-center gap-3">
@@ -2123,6 +2181,14 @@ function renderFocus() {
       </div>
     </div>
   `;
+  document.getElementById('f-cockpit').onclick = () => {
+    openFocusCockpit({
+      focus, todo: pinned, formatTimer, esc, mixer,
+      onToggleRun: () => { if (focus.running) { stopFocus(); focus.running = false; renderFocus(); } else startFocus(); },
+      onParkThought: async (text) => { await sortBrainDump(text); },
+      onClose: () => renderFocus()
+    });
+  };
   document.getElementById('f-min').onclick = () => { focus.minimized = true; renderFocus(); };
   document.getElementById('f-close').onclick = () => { stopFocus(); focus.running = false; focus.open = false; renderFocus(); };
   document.getElementById('f-reset').onclick = () => { stopFocus(); focus.running = false; focus.remainingSec = focus.durationSec; renderFocus(); };
@@ -2455,6 +2521,7 @@ function renderPhysique() {
           ${renderPhysiqueDossier(live)}
         </div>
       </div>
+      ${renderWorkoutLogger(state, esc, ICONS)}
     </div>
   `;
 }
@@ -2678,7 +2745,7 @@ function renderSchedule() {
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 fade-in">
       <section class="xl:col-span-9 panel p-4 space-y-3 overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <div class="mode-bar">
               <button data-sched-view="day" class="btn-mode ${scheduleView === 'day' ? 'active' : ''}">Day</button>
               <button data-sched-view="week" class="btn-mode ${scheduleView === 'week' ? 'active' : ''}">Week</button>
@@ -2690,9 +2757,13 @@ function renderSchedule() {
             </div>
             <button id="sched-today" class="btn-secondary px-2.5 py-1 text-xs">Today</button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <span class="chip">${(totalMins / 60).toFixed(1)}h planned</span>
+            <button id="sched-autoplan-btn" class="btn-habit-go px-2.5 py-1.5 text-xs" title="Energy-aware Auto-Plan today's open tasks">Auto-Plan</button>
+            <button id="sched-ics-in-btn" class="btn-util px-2 py-1.5 text-[11px]" title="Import external .ics calendar">Import .ics</button>
+            <button id="sched-ics-out-btn" class="btn-util px-2 py-1.5 text-[11px]" title="Export schedule as .ics">Export .ics</button>
             <button id="sched-add-btn" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1">${ICONS.plus} Block</button>
+            <input id="ics-file-in" type="file" accept=".ics,text/calendar" class="hidden" />
           </div>
         </div>
 
@@ -2745,12 +2816,12 @@ function renderSchedule() {
         </div>
         <div class="space-y-1.5 max-h-[540px] overflow-y-auto scroll-thin">
           ${unscheduled.length ? unscheduled.map((t) => `
-            <div class="panel-inset p-2.5 flex items-start justify-between gap-2 draggable-card" draggable="true" data-drag-sched-todo="${t.id}">
-              <div class="min-w-0">
-                <p class="text-xs font-medium text-[var(--text)] leading-snug">${esc(t.title)}</p>
-                <p class="mono text-[10px] text-[var(--text-dim)] mt-0.5">${t.estMins ? `~${t.estMins}m · ` : ''}${esc(t.category || 'Life')}</p>
+            <div class="panel-inset p-2.5 space-y-2 draggable-card" draggable="true" data-drag-sched-todo="${t.id}">
+              <p class="text-xs font-medium text-[var(--text)] leading-snug">${esc(t.title)}</p>
+              <div class="flex items-center justify-between gap-2">
+                <span class="mono text-[10px] text-[var(--text-dim)]">${t.estMins ? `~${t.estMins}m · ` : ''}${esc(t.category || 'Life')}</span>
+                <button data-slot-todo="${t.id}" class="btn-habit-go px-2.5 py-0.5 text-[10px] shrink-0">Slot</button>
               </div>
-              <button data-slot-todo="${t.id}" class="btn-habit-go px-2 py-1 text-[10px] shrink-0">Slot</button>
             </div>
           `).join('') : `<p class="mono text-xs text-[var(--text-dim)] py-4 text-center">All today’s tasks are scheduled.</p>`}
         </div>
@@ -2813,8 +2884,8 @@ function renderNotes() {
           <button id="btn-new-note" class="btn-primary px-2.5 py-1 text-xs flex items-center gap-1">${ICONS.plus} Note</button>
         </div>
         <input id="note-search" type="search" value="${esc(noteSearch)}" placeholder="Search notes..." class="field w-full px-3 py-1.5 text-xs" />
-        <div class="flex gap-1 flex-wrap">
-          ${tags.map((tg) => `<button data-note-tag="${tg}" class="px-2 py-0.5 rounded text-[10.5px] mono border cursor-pointer ${noteFilterTag === tg ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">${tg}</button>`).join('')}
+        <div class="flex gap-1 flex-nowrap overflow-x-auto scroll-thin">
+          ${tags.map((tg) => `<button data-note-tag="${tg}" class="px-1.5 py-0.5 rounded text-[10px] mono border cursor-pointer whitespace-nowrap shrink-0 ${noteFilterTag === tg ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">${tg}</button>`).join('')}
         </div>
         <div class="space-y-1.5 max-h-[380px] overflow-y-auto scroll-thin">
           ${list.length ? list.map((n) => `
@@ -2919,17 +2990,17 @@ function renderInsights() {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section class="lg:col-span-7 panel p-4 space-y-3">
           <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">7-Day Execution Chart</h3>
-          <svg viewBox="0 0 420 155" class="w-full h-[155px] block">
+          <svg viewBox="0 0 420 175" class="w-full h-[175px] block">
             ${days.map((d, i) => {
               const x = 18 + i * 56;
-              const barH = Math.max(4, Math.round((d.pct / 100) * 105));
-              const y = 122 - barH;
+              const barH = d.pct > 0 ? Math.max(6, Math.round((d.pct / 100) * 104)) : 3;
+              const y = 138 - barH;
               const col = d.pct >= 80 ? '#4ade80' : d.pct >= 40 ? '#f4c430' : 'rgba(229,83,83,0.75)';
               return `<g data-open-day="${d.dk}" style="cursor:pointer;">
-                <rect x="${x}" y="17" width="36" height="105" rx="6" fill="rgba(255,255,255,0.04)" />
+                <rect x="${x}" y="34" width="36" height="104" rx="6" fill="rgba(255,255,255,0.04)" />
                 <rect x="${x}" y="${y}" width="36" height="${barH}" rx="6" fill="${col}" />
-                <text x="${x + 18}" y="${y - 4}" text-anchor="middle" fill="#cbd5e1" font-family="JetBrains Mono, monospace" font-size="9">${d.pct}%</text>
-                <text x="${x + 18}" y="142" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">${d.lbl}</text>
+                <text x="${x + 18}" y="${Math.max(16, y - 8)}" text-anchor="middle" fill="#cbd5e1" font-family="JetBrains Mono, monospace" font-size="9.5">${d.pct}%</text>
+                <text x="${x + 18}" y="158" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">${d.lbl}</text>
               </g>`;
             }).join('')}
           </svg>
@@ -3055,8 +3126,13 @@ function renderYearHeatmap() {
       <section class="panel p-5 space-y-3">
         <div class="year-hm-wrap scroll-thin pb-1">
           <div class="year-hm-inner space-y-2">
-            <div class="year-hm-months mono text-[10px] text-[var(--text-dim)]">
-              ${months.map((m) => `<span>${m}</span>`).join('')}
+            <div class="grid mono text-[10px] text-[var(--text-dim)]" style="grid-template-columns:repeat(53,minmax(0,1fr));gap:3px;">
+              ${months.map((m, mi) => {
+                const startDt = new Date(year, mi, 1);
+                const doy = Math.floor((startDt - new Date(year, 0, 1)) / 86400000);
+                const col = Math.min(53, Math.floor((doy + firstDow) / 7) + 1);
+                return `<span style="grid-column:${col} / span 3;white-space:nowrap;">${m}</span>`;
+              }).join('')}
             </div>
             <div class="year-hm-grid">
               ${cells.map((c) => {
@@ -3097,6 +3173,9 @@ function renderProgressHub() {
           <button data-progress-mode="insights" class="subtab-btn ${progressMode === 'insights' ? 'active' : ''}">Insights</button>
           <button data-progress-mode="year" class="subtab-btn ${progressMode === 'year' ? 'active' : ''}">Year</button>
           <button data-progress-mode="finance" class="subtab-btn ${progressMode === 'finance' ? 'active' : ''}">Finance</button>
+          <button data-progress-mode="vault" class="subtab-btn ${progressMode === 'vault' ? 'active' : ''}">Vault</button>
+          <button data-progress-mode="deen" class="subtab-btn ${progressMode === 'deen' ? 'active' : ''}">Deen</button>
+          <button data-progress-mode="protocols" class="subtab-btn ${progressMode === 'protocols' ? 'active' : ''}">Protocols</button>
         </div>
       </div>
       ${progressMode === 'goals' ? renderGoals()
@@ -3105,6 +3184,9 @@ function renderProgressHub() {
         : progressMode === 'insights' ? renderInsights()
         : progressMode === 'year' ? renderYearHeatmap()
         : progressMode === 'finance' ? renderFinanceView(state, isoDate(new Date()), esc, ICONS, svgRing)
+        : progressMode === 'vault' ? renderVaultView(state, computeDiscipline(), isoDate(new Date()), esc, ICONS)
+        : progressMode === 'deen' ? renderDeenView({ state, todayKey: isoDate(new Date()), esc, ICONS, svgRing, tasbihState, timings: cachedPrayerTimings })
+        : progressMode === 'protocols' ? renderProtocolsView({ state, todayKey: isoDate(new Date()), hasRevert: Boolean(lastProtocolBackup), esc, ICONS })
         : renderHabits()}
     </div>
   `;
@@ -3240,6 +3322,19 @@ function getCommands() {
     { group: 'Go', label: 'Weekly Insights & Goal Pace', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); } },
     { group: 'Go', label: '2027 365-Day Year Heatmap', action: () => { activeTab = 'progress'; progressMode = 'year'; render(); } },
     { group: 'Go', label: 'Shopping List', action: () => { activeTab = 'groceries'; render(); } },
+    { group: 'Go', label: 'Finance & Spend Discipline', action: () => { activeTab = 'progress'; progressMode = 'finance'; render(); } },
+    { group: 'Go', label: 'Vault (Skill Tree, Capsules, Decisions, Case File)', action: () => { activeTab = 'progress'; progressMode = 'vault'; render(); } },
+    { group: 'Go', label: 'Deen & Reflection (Salah, Quran, Tasbih, Duas)', action: () => { activeTab = 'progress'; progressMode = 'deen'; render(); } },
+    { group: 'Go', label: 'Contingency Protocols (Headache, Low Energy, Sick)', action: () => { activeTab = 'progress'; progressMode = 'protocols'; render(); } },
+    { group: 'Action', label: 'Run Headache / Migraine Protocol', action: () => { activeTab = 'progress'; progressMode = 'protocols'; render(); const p = (state.meta?.protocols || DEFAULT_PROTOCOLS).find((x) => /headache/i.test(x.name)); if (p) triggerProtocolWithConfirm(p); } },
+    { group: 'Go', label: 'Goals Boss Fight Mode', action: () => { activeTab = 'progress'; progressMode = 'goals'; goalsView = 'boss'; render(); } },
+    { group: 'Action', label: 'Break Glass · SOS Impulse Shield', action: () => openSosShield({ state, chain: computeDiscipline().chain, tonePreset, esc }) },
+    { group: 'Action', label: 'Speak Alfred Morning Briefing (Alt+B)', action: () => triggerSpeakBriefing() },
+    { group: 'Action', label: 'Open 4-Channel Ambience Mixer', action: () => toggleMixerPopover() },
+    { group: 'Action', label: 'Monthly Wrapped Poster', action: () => openWrappedModal({ state, disc: computeDiscipline(), esc }) },
+    { group: 'Action', label: '2027 Annual Case File (PDF)', action: () => openCaseFileModal({ state, disc: computeDiscipline(), esc }) },
+    { group: 'Action', label: 'Backup Time Machine (30-Day Snapshots)', action: () => openBackupsModal() },
+    { group: 'Action', label: 'Phone Quick-Add API Setup', action: () => openQuickAddInfoModal() },
     { group: 'Action', label: 'Toggle Browser Reminders (Alerts)', action: () => toggleReminders() },
     { group: 'Action', label: 'Print Daily Plan', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); setTimeout(() => window.print(), 120); } },
     { group: 'Action', label: 'View Daily Login Log (Check-In History)', action: () => openLoginLogModal() },
@@ -3455,9 +3550,10 @@ function openTodoModal(ex = null, presetDate = '') {
         <label class="block text-xs text-[var(--text-muted)]">Time<input name="dueTime" type="time" value="${esc(ex?.dueTime || '')}" class="field w-full px-2 py-2 text-xs mt-1" /></label>
         <label class="block text-xs text-[var(--text-muted)]">Repeat<select name="recurrence" class="field w-full px-2 py-2 text-xs mt-1">${[['none', 'None'], ['daily', 'Daily'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly']].map(([v, l]) => `<option value="${v}" ${(ex?.recurrence || 'none') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-3 gap-2">
         <label class="block text-xs text-[var(--text-muted)]">Est. Minutes<input name="estMins" type="number" min="0" max="1440" step="5" value="${esc(ex?.estMins || '')}" placeholder="e.g. 30" class="field w-full px-3 py-2 text-xs mono mt-1" /></label>
-        <label class="block text-xs text-[var(--text-muted)]">Link to 2027 Goal<select name="goalId" class="field w-full px-2.5 py-2 text-xs mt-1"><option value="">None</option>${state.goals.map((g) => `<option value="${esc(g.id)}" ${ex?.goalId === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>
+        <label class="block text-xs text-[var(--text-muted)]">Energy<select name="energy" class="field w-full px-2 py-2 text-xs mt-1">${[['deep', 'Deep'], ['shallow', 'Shallow'], ['physical', 'Physical']].map(([v, l]) => `<option value="${v}" ${(ex?.energy || 'deep') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="block text-xs text-[var(--text-muted)]">Link Goal<select name="goalId" class="field w-full px-2 py-2 text-xs mt-1"><option value="">None</option>${state.goals.map((g) => `<option value="${esc(g.id)}" ${ex?.goalId === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>
       </div>
       <label class="block text-xs text-[var(--text-muted)]">Subtasks (one per line)<textarea name="subtasks" rows="3" placeholder="Step 1&#10;Step 2&#10;Step 3" class="field w-full p-2.5 text-xs mt-1">${esc((ex?.subtasks || []).map((s) => s.text).join('\n'))}</textarea></label>
       <label class="block text-xs text-[var(--text-muted)]">Notes<textarea name="notes" rows="2" class="field w-full p-2.5 text-xs mt-1">${esc(ex?.notes || '')}</textarea></label>
@@ -3477,6 +3573,7 @@ function openTodoModal(ex = null, presetDate = '') {
         dueTime: String(fd.get('dueTime') || ''),
         recurrence: String(fd.get('recurrence') || 'none'),
         estMins: Math.max(0, Math.min(1440, Number(fd.get('estMins') || 0))),
+        energy: String(fd.get('energy') || 'deep'),
         goalId: String(fd.get('goalId') || ''),
         subtasks,
         notes: String(fd.get('notes') || '').trim()
@@ -3727,16 +3824,214 @@ async function toggleReminders() {
   toast(next ? 'Reminders active (Focus, 20:00, 22:30)' : 'Reminders muted', { tone: 'ok' });
 }
 
+function triggerSpeakBriefing() {
+  const todayKey = isoDate(new Date());
+  const sH = state.habits.find((h) => /sleep/i.test(h.name));
+  const sleep = sH ? Number((sH.logs || {})[todayKey] || 0) : 0;
+  const openCount = state.todos.filter((t) => !t.completed && (!t.dueDate || t.dueDate <= todayKey)).length;
+  const topTask = getNonNegotiable()?.title || '';
+  const ok = speakBriefing({ tonePreset, sleep, chain: computeDiscipline().chain, openCount, topTask });
+  toast(ok ? 'Speaking briefing…' : 'Speech synthesis unavailable', { tone: ok ? 'ok' : 'urgent' });
+}
+
+function closeMixerPopover() {
+  mixerOpen = false;
+  document.getElementById('mixer-pop')?.remove();
+  window.removeEventListener('keydown', onMixerEsc);
+  document.removeEventListener('mousedown', onMixerOutside);
+}
+function onMixerEsc(e) { if (e.key === 'Escape') closeMixerPopover(); }
+function onMixerOutside(e) {
+  const pop = document.getElementById('mixer-pop');
+  if (!pop) return;
+  if (!pop.contains(e.target) && !e.target.closest?.('#btn-rain')) closeMixerPopover();
+}
+
+function toggleMixerPopover() {
+  if (mixerOpen) { closeMixerPopover(); return; }
+  mixerOpen = true;
+  let el = document.getElementById('mixer-pop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'mixer-pop';
+    el.className = 'mixer-popover space-y-2.5 fade-in';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `
+    <div class="flex items-center justify-between">
+      <span class="mono text-[10px] uppercase tracking-wider text-[var(--amber)] font-semibold">Ambience Mixer</span>
+      <button id="mix-x" class="btn-icon p-0.5" aria-label="Close ambience mixer">${ICONS.x}</button>
+    </div>
+    ${[['rain', 'Gotham Rain'], ['thunder', 'Distant Thunder'], ['hum', 'Cave Server Hum'], ['brown', 'Brown Noise']].map(([k, lbl]) => `
+      <label class="block space-y-1">
+        <span class="flex justify-between mono text-[10px] text-[var(--text-sec)]"><span>${lbl}</span><span id="mix-v-${k}">${Math.round(mixer.levels[k] * 100)}%</span></span>
+        <input type="range" min="0" max="100" value="${Math.round(mixer.levels[k] * 100)}" data-mix-ch="${k}" />
+      </label>
+    `).join('')}
+    <button id="mix-power" class="${mixer.active ? 'btn-danger' : 'btn-primary'} w-full py-1.5 text-xs">${mixer.active ? 'Mute All' : 'Start Mixer'}</button>
+  `;
+  document.getElementById('mix-x').onclick = closeMixerPopover;
+  document.getElementById('mix-power').onclick = () => { mixer.toggle(); closeMixerPopover(); toggleMixerPopover(); render(); };
+  window.addEventListener('keydown', onMixerEsc);
+  setTimeout(() => document.addEventListener('mousedown', onMixerOutside), 0);
+  el.querySelectorAll('[data-mix-ch]').forEach((inp) => {
+    inp.oninput = () => {
+      const ch = inp.dataset.mixCh;
+      mixer.setChannel(ch, Number(inp.value) / 100);
+      const lbl = document.getElementById(`mix-v-${ch}`);
+      if (lbl) lbl.textContent = `${inp.value}%`;
+    };
+  });
+}
+
+async function openBackupsModal() {
+  let backups = [];
+  try {
+    const res = await fetch('/api/backups');
+    if (res.ok) backups = (await res.json()).backups || [];
+  } catch {}
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div id="bk-bg" class="fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(0,0,0,0.68);backdrop-filter:blur(6px);">
+    <div class="panel w-full max-w-md p-5 space-y-4 fade-in">
+      <div class="flex items-center justify-between border-b border-[var(--line)] pb-3">
+        <div><h3 class="text-sm font-semibold">Backup Time Machine</h3><p class="mono text-[10px] text-[var(--text-dim)]">Automatic daily snapshots (latest 30 kept).</p></div>
+        <button id="bk-x" class="btn-icon p-1">${ICONS.x}</button>
+      </div>
+      <button id="bk-now" class="btn-habit-go w-full py-2 text-xs">Create Snapshot Now</button>
+      <div class="space-y-1.5 max-h-[260px] overflow-y-auto scroll-thin">
+        ${backups.length ? backups.map((b) => `
+          <div class="panel-inset px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span class="mono text-[var(--text)]">${esc(b.date)} <span class="text-[var(--text-dim)]">${(b.sizeBytes / 1024).toFixed(1)} KB</span></span>
+            <button data-restore-bk="${esc(b.name)}" class="btn-util px-2.5 py-1 text-[10.5px]">Restore</button>
+          </div>
+        `).join('') : `<p class="mono text-xs text-[var(--text-dim)] text-center py-4">No snapshots yet. Click Create Snapshot Now.</p>`}
+      </div>
+    </div>
+  </div>`;
+  document.getElementById('bk-x').onclick = () => { root.innerHTML = ''; };
+  document.getElementById('bk-now').onclick = async () => {
+    const r = await fetch('/api/backups/now', { method: 'POST' });
+    toast(r.ok ? 'Snapshot created' : 'Snapshot failed', { tone: r.ok ? 'ok' : 'urgent' });
+    openBackupsModal();
+  };
+  root.querySelectorAll('[data-restore-bk]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!window.confirm(`Restore database to ${btn.dataset.restoreBk}?`)) return;
+      const r = await fetch('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: btn.dataset.restoreBk }) });
+      if (r.ok) { root.innerHTML = ''; toast('Snapshot restored — reloading…', { tone: 'ok' }); setTimeout(() => location.reload(), 600); }
+      else toast('Restore failed', { tone: 'urgent' });
+    };
+  });
+}
+
+function openQuickAddInfoModal() {
+  const origin = location.origin;
+  const cmd = `curl -X POST "${origin}/api/quick-add" -H "Content-Type: application/json" -H "Authorization: Bearer YOUR_TOKEN" -d "{\\"text\\":\\"buy whey protein, gym 6pm 90m\\"}"`;
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div id="qa-bg" class="fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(0,0,0,0.68);backdrop-filter:blur(6px);">
+    <div class="panel w-full max-w-lg p-5 space-y-3 fade-in">
+      <div class="flex items-center justify-between border-b border-[var(--line)] pb-2.5">
+        <h3 class="text-sm font-semibold">Phone / Shortcut Quick-Add API</h3>
+        <button id="qa-x" class="btn-icon p-1">${ICONS.x}</button>
+      </div>
+      <p class="text-xs text-[var(--text-sec)] leading-relaxed">Set <code>QUICK_ADD_TOKEN</code> in your <code>.env</code> to call this endpoint from iOS Shortcuts, Android Quick Tiles, Raycast, or terminal:</p>
+      <pre class="panel-inset p-3 mono text-[10.5px] overflow-x-auto text-[var(--amber)] whitespace-pre-wrap">${esc(cmd)}</pre>
+      <button id="qa-copy" class="btn-primary px-4 py-1.5 text-xs">Copy cURL</button>
+    </div>
+  </div>`;
+  document.getElementById('qa-x').onclick = () => { root.innerHTML = ''; };
+  document.getElementById('qa-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(cmd); toast('Copied cURL snippet', { tone: 'ok' }); } catch { toast('Copy blocked', { tone: 'urgent' }); }
+  };
+}
+
+async function triggerProtocolWithConfirm(protocol) {
+  const todayKey = isoDate(new Date());
+  const prev = previewProtocol(protocol, state, todayKey);
+  const ok = await confirmDialog(
+    `Activate "${protocol.name}"?`,
+    `${protocol.note ? `${protocol.note}\n\n` : ''}This will run:\n• ${prev.effects.join('\n• ') || 'No changes.'}`,
+    'Activate Protocol'
+  );
+  if (!ok) return;
+  const wasNight = nightWatch;
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const res = applyProtocolToState(protocol, state, todayKey, nowMin);
+  lastProtocolBackup = { ...res, wasNight, protocolName: protocol.name };
+
+  const a = protocol.actions || {};
+  if (a.nightWatch && !nightWatch) {
+    nightWatch = true;
+    document.documentElement.setAttribute('data-watch', 'night');
+    try { localStorage.setItem(WATCH_KEY, '1'); } catch {}
+  }
+  if (a.stopFocus && focus.running) {
+    stopFocus(); focus.running = false; renderFocus();
+  }
+  if (a.logWater) {
+    const wH = state.habits.find((h) => /water|hydrat/i.test(h.name));
+    if (wH) {
+      wH.logs = wH.logs || {};
+      wH.logs[todayKey] = Number((Number(wH.logs[todayKey] || 0) + 0.5).toFixed(2));
+      await sync.send('PATCH', `/api/habits/${wH.id}`, { logs: wH.logs }, state);
+    }
+  }
+  for (const mv of res.movedTodos) {
+    const t = state.todos.find((x) => x.id === mv.id);
+    if (t) await sync.send('PATCH', `/api/todos/${t.id}`, { dueDate: t.dueDate }, state);
+  }
+  await sync.send('PATCH', '/api/meta', {
+    floorModeDate: state.meta.floorModeDate,
+    freezeDates: state.meta.freezeDates,
+    moodLog: state.meta.moodLog,
+    timeBlocks: state.meta.timeBlocks,
+    protocolLog: state.meta.protocolLog
+  }, state);
+  caveAudio.confirm();
+  render();
+  toast(`${protocol.name} active — ${res.movedTodos.length} task(s) rescheduled`, { tone: 'ok' });
+}
+
+async function revertLastProtocol() {
+  if (!lastProtocolBackup) return;
+  const b = lastProtocolBackup;
+  lastProtocolBackup = null;
+  for (const mv of b.movedTodos) {
+    const t = state.todos.find((x) => x.id === mv.id);
+    if (t) {
+      t.dueDate = mv.oldDueDate;
+      await sync.send('PATCH', `/api/todos/${t.id}`, { dueDate: t.dueDate }, state);
+    }
+  }
+  state.meta.floorModeDate = b.metaSnap.floorModeDate;
+  state.meta.freezeDates = b.metaSnap.freezeDates;
+  state.meta.moodLog = b.metaSnap.moodLog;
+  state.meta.timeBlocks = b.metaSnap.timeBlocks;
+  if (nightWatch !== b.wasNight) {
+    nightWatch = b.wasNight;
+    if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
+    else document.documentElement.removeAttribute('data-watch');
+    try { localStorage.setItem(WATCH_KEY, nightWatch ? '1' : '0'); } catch {}
+  }
+  await sync.send('PATCH', '/api/meta', {
+    floorModeDate: state.meta.floorModeDate,
+    freezeDates: state.meta.freezeDates,
+    moodLog: state.meta.moodLog,
+    timeBlocks: state.meta.timeBlocks
+  }, state);
+  render();
+  toast(`Reverted "${b.protocolName}"`, { tone: 'ok' });
+}
+
 function bindEvents() {
   document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-theme-m')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-cmd')?.addEventListener('click', openCmd);
   document.getElementById('btn-cmd-m')?.addEventListener('click', openCmd);
   document.getElementById('btn-undo')?.addEventListener('click', performUndo);
-  document.getElementById('btn-rain')?.addEventListener('click', () => {
-    const on = caveAudio.toggle();
-    toast(on ? 'Batcave rain ambience on' : 'Batcave rain ambience off');
-    render();
+  document.getElementById('btn-rain')?.addEventListener('click', toggleMixerPopover);
+  document.getElementById('btn-sos')?.addEventListener('click', () => {
+    openSosShield({ state, chain: computeDiscipline().chain, tonePreset, esc, onDone: () => toast('Line held. Respect.', { tone: 'ok' }) });
   });
   document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
   document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
@@ -3800,6 +4095,39 @@ function bindEvents() {
     document.querySelectorAll('[data-anat-view]').forEach((b) => {
       b.onclick = () => { anatomyView = b.dataset.anatView; render(); };
     });
+    document.getElementById('form-add-workout')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const doc = {
+        id: uid('wo'),
+        date: isoDate(new Date()),
+        split: String(fd.get('split') || 'full'),
+        exercise: String(fd.get('exercise') || '').trim(),
+        sets: Math.max(1, Number(fd.get('sets') || 3)),
+        reps: Math.max(1, Number(fd.get('reps') || 8)),
+        weightKg: Math.max(0, Number(fd.get('weightKg') || 0))
+      };
+      if (!doc.exercise) return;
+      const prevPr = Math.max(0, ...(state.meta?.workouts || []).filter((w) => w.exercise.toLowerCase() === doc.exercise.toLowerCase()).map((w) => Number(w.weightKg || 0)));
+      state.meta.workouts = [doc, ...(state.meta?.workouts || [])].slice(0, 200);
+      // Auto-tick Gym habit when logging a lift!
+      const gymH = state.habits.find((h) => /gym|workout|train/i.test(h.name));
+      if (gymH && !isHabitDone(gymH, doc.date)) {
+        gymH.logs = gymH.logs || {};
+        gymH.logs[doc.date] = Number(gymH.target || 1);
+        await sync.send('PATCH', `/api/habits/${gymH.id}`, { logs: gymH.logs }, state);
+      }
+      render();
+      await sync.send('PATCH', '/api/meta', { workouts: state.meta.workouts }, state);
+      toast(doc.weightKg > prevPr && prevPr > 0 ? `NEW PR! ${doc.exercise} ${doc.weightKg}kg` : `Logged ${doc.exercise}`, { tone: 'ok' });
+    });
+    document.querySelectorAll('[data-del-workout]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.workouts = (state.meta?.workouts || []).filter((x) => x.id !== b.dataset.delWorkout);
+        render();
+        await sync.send('PATCH', '/api/meta', { workouts: state.meta.workouts }, state);
+      };
+    });
     bindPhysiqueDossierEvents();
   }
 
@@ -3861,6 +4189,35 @@ function bindEvents() {
     document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
     document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
+    document.querySelectorAll('[data-tone-pick]').forEach((b) => {
+      b.onclick = async () => {
+        tonePreset = b.dataset.tonePick;
+        try { localStorage.setItem('batcomputer_tone', tonePreset); } catch {}
+        state.meta = { ...(state.meta || {}), tonePreset };
+        render();
+        await sync.send('PATCH', '/api/meta', { tonePreset }, state);
+      };
+    });
+    document.getElementById('btn-goto-deen')?.addEventListener('click', () => { activeTab = 'progress'; progressMode = 'deen'; render(); });
+    document.getElementById('btn-goto-protocols')?.addEventListener('click', () => { activeTab = 'progress'; progressMode = 'protocols'; render(); });
+    document.getElementById('btn-speak-brief')?.addEventListener('click', triggerSpeakBriefing);
+    document.getElementById('btn-voice-mic')?.addEventListener('click', () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { toast('Voice recognition not supported in this browser', { tone: 'urgent' }); return; }
+      const btn = document.getElementById('btn-voice-mic');
+      if (speechRec) { speechRec.stop(); speechRec = null; btn?.classList.remove('listening'); return; }
+      speechRec = new SR();
+      speechRec.lang = 'en-US'; speechRec.interimResults = true; speechRec.continuous = false;
+      btn?.classList.add('listening');
+      speechRec.onresult = (e) => {
+        const transcript = Array.from(e.results).map((r) => r[0].transcript).join(' ');
+        const inp = document.getElementById('clear-head-input');
+        if (inp) { inp.value = transcript; inp.dispatchEvent(new Event('input')); }
+      };
+      speechRec.onend = () => { speechRec = null; btn?.classList.remove('listening'); };
+      speechRec.onerror = () => { speechRec = null; btn?.classList.remove('listening'); toast('Mic access blocked or unavailable', { tone: 'urgent' }); };
+      speechRec.start();
+    });
     document.getElementById('btn-briefing')?.addEventListener('click', () => {
       const todayKey = isoDate(new Date());
       const tmrKey = isoDate(addDays(new Date(), 1));
@@ -4057,6 +4414,41 @@ function bindEvents() {
     });
     document.getElementById('sched-today')?.addEventListener('click', () => { scheduleDate = isoDate(new Date()); render(); });
     document.getElementById('sched-add-btn')?.addEventListener('click', () => openTimeBlockModal(scheduleDate, 540));
+    document.getElementById('sched-autoplan-btn')?.addEventListener('click', async () => {
+      const existing = getBlocksForDate(scheduleDate);
+      const added = autoPlanDay({ dateKey: scheduleDate, tasks: state.todos, existingBlocks: existing });
+      if (!added.length) { toast('No open slots or unscheduled tasks left'); return; }
+      setBlocksForDate(scheduleDate, [...existing, ...added]);
+      caveAudio.confirm();
+      render();
+      await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+      toast(`Auto-planned ${added.length} task(s) on ${scheduleDate}`, { tone: 'ok' });
+    });
+    document.getElementById('sched-ics-out-btn')?.addEventListener('click', () => {
+      const ics = exportBlocksToIcs(state.meta?.timeBlocks || {});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+      a.download = `batcomputer-2027-schedule.ics`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast('Exported .ics calendar', { tone: 'ok' });
+    });
+    document.getElementById('sched-ics-in-btn')?.addEventListener('click', () => document.getElementById('ics-file-in')?.click());
+    document.getElementById('ics-file-in')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const text = await file.text();
+      const events = parseIcsEvents(text);
+      if (!events.length) { toast('No timed events found in .ics', { tone: 'urgent' }); return; }
+      for (const ev of events.slice(0, 60)) {
+        const list = getBlocksForDate(ev.date);
+        list.push({ id: uid('blk'), title: ev.title, startMin: ev.startMin, durationMins: ev.durationMins, category: ev.category, todoId: '', habitId: '', done: false });
+        setBlocksForDate(ev.date, list);
+      }
+      render();
+      await sync.send('PATCH', '/api/meta', { timeBlocks: state.meta.timeBlocks }, state);
+      toast(`Imported ${events.length} event(s) from .ics`, { tone: 'ok' });
+      e.target.value = '';
+    });
     document.querySelectorAll('[data-sched-day]').forEach((b) => { b.onclick = () => { scheduleDate = b.dataset.schedDay; render(); }; });
 
     document.querySelectorAll('[data-slot-date]').forEach((slot) => {
@@ -4226,6 +4618,58 @@ function bindEvents() {
     document.getElementById('hab-next')?.addEventListener('click', () => { habitWeekOffset += 1; render(); });
     document.getElementById('hab-today')?.addEventListener('click', () => { habitWeekOffset = 0; render(); });
     document.getElementById('btn-new-habit')?.addEventListener('click', () => openHabitModal());
+    document.getElementById('btn-add-stack')?.addEventListener('click', () => {
+      openModal({
+        title: 'New Habit Stack (Domino Chain)',
+        maxWidth: 'max-w-sm',
+        bodyHtml: `
+          <label class="block text-xs text-[var(--text-muted)]">Stack Name<input name="name" required placeholder="e.g. Morning Ignition" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Steps (comma or arrow separated)<input name="steps" required placeholder="Coffee, 500ml Water, 10m Read, Focus" class="field w-full px-3 py-2 text-xs mt-1" /></label>
+        `,
+        onSubmit: async (fd) => {
+          const name = String(fd.get('name') || '').trim();
+          const steps = String(fd.get('steps') || '').split(/[,→>]+/).map((s) => s.trim()).filter(Boolean).slice(0, 10).map((label) => ({ id: uid('ss'), label, doneDate: '' }));
+          if (!name || !steps.length) return false;
+          state.meta.habitStacks = [...(state.meta?.habitStacks || []), { id: uid('stk'), name, steps }];
+          render();
+          await sync.send('PATCH', '/api/meta', { habitStacks: state.meta.habitStacks }, state);
+          toast('Habit stack created', { tone: 'ok' });
+        }
+      });
+    });
+    document.querySelectorAll('[data-toggle-stack-step]').forEach((b) => {
+      b.onclick = async () => {
+        const stk = (state.meta?.habitStacks || []).find((x) => x.id === b.dataset.toggleStackStep);
+        const st = (stk?.steps || []).find((x) => x.id === b.dataset.stepId);
+        if (!st) return;
+        const tk = isoDate(new Date());
+        st.doneDate = st.doneDate === tk ? '' : tk;
+        caveAudio.tick();
+        render();
+        await sync.send('PATCH', '/api/meta', { habitStacks: state.meta.habitStacks }, state);
+      };
+    });
+    document.querySelectorAll('[data-seed-stack]').forEach((b) => {
+      b.onclick = async () => {
+        const isMorning = b.dataset.seedStack === 'morning';
+        const stk = {
+          id: uid('stk'),
+          name: isMorning ? 'Morning Ignition' : 'Evening Shutdown',
+          steps: (isMorning ? ['500ml Water', 'Fajr / Quiet 5m', '10m Read', 'Deep Work'] : ['Clear Desk', 'Write 1-Line Log', 'Plan Top 3', 'Phone Away']).map((label) => ({ id: uid('ss'), label, doneDate: '' }))
+        };
+        state.meta.habitStacks = [...(state.meta?.habitStacks || []), stk];
+        render();
+        await sync.send('PATCH', '/api/meta', { habitStacks: state.meta.habitStacks }, state);
+        toast(`Added "${stk.name}" stack`, { tone: 'ok' });
+      };
+    });
+    document.querySelectorAll('[data-del-stack]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.habitStacks = (state.meta?.habitStacks || []).filter((x) => x.id !== b.dataset.delStack);
+        render();
+        await sync.send('PATCH', '/api/meta', { habitStacks: state.meta.habitStacks }, state);
+      };
+    });
     document.getElementById('btn-freeze-today')?.addEventListener('click', async () => {
       const todayKey = isoDate(new Date());
       const cur = new Set(state.meta?.freezeDates || []);
@@ -4595,6 +5039,337 @@ function bindEvents() {
     document.querySelectorAll('[data-hm-year]').forEach((b) => { b.onclick = () => { heatmapYear = Number(b.dataset.hmYear); render(); }; });
   }
 
+  if (activeTab === 'progress' && progressMode === 'vault') {
+    document.getElementById('btn-wrapped')?.addEventListener('click', () => openWrappedModal({ state, disc: computeDiscipline(), esc }));
+    document.getElementById('btn-casefile')?.addEventListener('click', () => openCaseFileModal({ state, disc: computeDiscipline(), esc }));
+    document.getElementById('btn-backups-modal')?.addEventListener('click', openBackupsModal);
+    document.getElementById('btn-quickadd-info')?.addEventListener('click', openQuickAddInfoModal);
+    document.getElementById('btn-add-capsule')?.addEventListener('click', () => {
+      openModal({
+        title: 'Seal Future-Self Time Capsule',
+        maxWidth: 'max-w-md',
+        bodyHtml: `
+          <label class="block text-xs text-[var(--text-muted)]">Title<input name="title" required placeholder="e.g. To me at end of 2027" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Unlock Date<input name="unlockDate" type="date" required value="2027-12-31" class="field w-full px-3 py-2 text-xs mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Letter<textarea name="body" required rows="4" placeholder="Write honestly to your future self..." class="field w-full p-2.5 text-xs mt-1"></textarea></label>
+        `,
+        onSubmit: async (fd) => {
+          const cap = { id: uid('cap'), title: String(fd.get('title') || '').trim(), unlockDate: String(fd.get('unlockDate') || '2027-12-31'), body: String(fd.get('body') || '').trim(), createdAt: isoDate(new Date()) };
+          if (!cap.title || !cap.body) return false;
+          state.meta.capsules = [cap, ...(state.meta?.capsules || [])];
+          render();
+          await sync.send('PATCH', '/api/meta', { capsules: state.meta.capsules }, state);
+          toast(`Capsule sealed until ${cap.unlockDate}`, { tone: 'ok' });
+        }
+      });
+    });
+    document.querySelectorAll('[data-del-capsule]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.capsules = (state.meta?.capsules || []).filter((x) => x.id !== b.dataset.delCapsule);
+        render();
+        await sync.send('PATCH', '/api/meta', { capsules: state.meta.capsules }, state);
+      };
+    });
+    document.getElementById('btn-add-decision')?.addEventListener('click', () => {
+      openModal({
+        title: 'Log Decision & Prediction',
+        maxWidth: 'max-w-md',
+        bodyHtml: `
+          <label class="block text-xs text-[var(--text-muted)]">Decision<input name="decision" required placeholder="e.g. Launch MVP before polishing settings" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Expected Outcome<input name="expected" placeholder="What do you predict happens?" class="field w-full px-3 py-2 text-xs mt-1" /></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block text-xs text-[var(--text-muted)]">Confidence %<input name="confidence" type="number" min="0" max="100" value="75" class="field w-full px-2.5 py-1.5 text-xs mono mt-1" /></label>
+            <label class="block text-xs text-[var(--text-muted)]">Revisit Date<input name="revisitDate" type="date" value="${isoDate(addDays(new Date(), 90))}" class="field w-full px-2.5 py-1.5 text-xs mt-1" /></label>
+          </div>
+        `,
+        onSubmit: async (fd) => {
+          const dec = { id: uid('dec'), date: isoDate(new Date()), revisitDate: String(fd.get('revisitDate') || ''), decision: String(fd.get('decision') || '').trim(), expected: String(fd.get('expected') || '').trim(), confidence: Number(fd.get('confidence') || 75), outcome: 'pending' };
+          if (!dec.decision) return false;
+          state.meta.decisions = [dec, ...(state.meta?.decisions || [])];
+          render();
+          await sync.send('PATCH', '/api/meta', { decisions: state.meta.decisions }, state);
+          toast('Decision logged', { tone: 'ok' });
+        }
+      });
+    });
+    document.querySelectorAll('[data-score-dec]').forEach((b) => {
+      b.onclick = async () => {
+        const d = (state.meta?.decisions || []).find((x) => x.id === b.dataset.scoreDec);
+        if (!d) return;
+        d.outcome = b.dataset.outcome;
+        render();
+        await sync.send('PATCH', '/api/meta', { decisions: state.meta.decisions }, state);
+      };
+    });
+    document.querySelectorAll('[data-del-decision]').forEach((b) => {
+      b.onclick = async () => {
+        state.meta.decisions = (state.meta?.decisions || []).filter((x) => x.id !== b.dataset.delDecision);
+        render();
+        await sync.send('PATCH', '/api/meta', { decisions: state.meta.decisions }, state);
+      };
+    });
+  }
+
+  if (activeTab === 'progress' && progressMode === 'deen') {
+    const todayKey = isoDate(new Date());
+    const ensureDeen = () => {
+      state.meta.deen = { ...defaultDeen(), ...(state.meta?.deen || {}) };
+      return state.meta.deen;
+    };
+    const saveDeen = () => sync.send('PATCH', '/api/meta', { deen: state.meta.deen }, state);
+
+    document.getElementById('deen-city-btn')?.addEventListener('click', () => {
+      const d = ensureDeen();
+      openModal({
+        title: 'Prayer Times City Setup',
+        maxWidth: 'max-w-sm',
+        bodyHtml: `
+          <p class="text-xs text-[var(--text-sec)]">Uses the free Aladhan API (cached daily in your browser). Leave blank to skip auto times.</p>
+          <label class="block text-xs text-[var(--text-muted)]">City<input name="city" value="${esc(d.city)}" placeholder="e.g. Mumbai, London, Dubai" class="field w-full px-3 py-2 text-xs mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Country<input name="country" value="${esc(d.country)}" placeholder="e.g. India, UK, UAE" class="field w-full px-3 py-2 text-xs mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Calculation Method<select name="method" class="field w-full px-2.5 py-2 text-xs mt-1">${[[1, 'Karachi'], [2, 'ISNA'], [3, 'MWL'], [4, 'Umm Al-Qura'], [5, 'Egyptian'], [8, 'Gulf'], [15, 'Moonsighting']].map(([v, l]) => `<option value="${v}" ${Number(d.method) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        `,
+        onSubmit: async (fd) => {
+          d.city = String(fd.get('city') || '').trim();
+          d.country = String(fd.get('country') || '').trim();
+          d.method = Number(fd.get('method') || 2);
+          cachedPrayerTimings = await fetchPrayerTimes(d, todayKey);
+          render();
+          await saveDeen();
+          toast(cachedPrayerTimings ? `Prayer times updated for ${d.city}` : 'Saved city (times unavailable offline)', { tone: 'ok' });
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-prayer-cycle]').forEach((btn) => {
+      btn.onclick = async () => {
+        const d = ensureDeen();
+        const k = btn.dataset.prayerCycle;
+        d.prayers[todayKey] = d.prayers[todayKey] || { fajr: 'none', dhuhr: 'none', asr: 'none', maghrib: 'none', isha: 'none', witr: false, tahajjud: false };
+        const next = { none: 'prayed', prayed: 'jamaah', jamaah: 'none' }[d.prayers[todayKey][k] || 'none'];
+        d.prayers[todayKey][k] = next;
+        caveAudio.tick();
+        render();
+        await saveDeen();
+      };
+    });
+
+    document.querySelectorAll('[data-deen-extra]').forEach((btn) => {
+      btn.onclick = async () => {
+        const d = ensureDeen();
+        const k = btn.dataset.deenExtra;
+        d.prayers[todayKey] = d.prayers[todayKey] || { fajr: 'none', dhuhr: 'none', asr: 'none', maghrib: 'none', isha: 'none', witr: false, tahajjud: false };
+        d.prayers[todayKey][k] = !d.prayers[todayKey][k];
+        render();
+        await saveDeen();
+      };
+    });
+
+    document.getElementById('deen-fast-btn')?.addEventListener('click', async () => {
+      const d = ensureDeen();
+      const set = new Set(d.fastingDays || []);
+      if (set.has(todayKey)) set.delete(todayKey); else set.add(todayKey);
+      d.fastingDays = [...set].sort();
+      render();
+      await saveDeen();
+      toast(set.has(todayKey) ? 'Fast logged — Taqabbal Allah' : 'Fast removed', { tone: 'ok' });
+    });
+
+    document.querySelectorAll('[data-quran-step]').forEach((btn) => {
+      btn.onclick = async () => {
+        const d = ensureDeen();
+        const delta = Number(btn.dataset.quranStep);
+        d.quranPages = Math.max(0, Number(d.quranPages || 0) + delta);
+        d.quranLog[todayKey] = Math.max(0, Number(d.quranLog[todayKey] || 0) + delta);
+        caveAudio.tick();
+        render();
+        await saveDeen();
+      };
+    });
+
+    document.querySelectorAll('[data-adhkar-toggle]').forEach((btn) => {
+      btn.onclick = async () => {
+        const d = ensureDeen();
+        const id = btn.dataset.adhkarToggle;
+        const set = new Set(d.adhkar[todayKey] || []);
+        if (set.has(id)) set.delete(id); else set.add(id);
+        d.adhkar[todayKey] = [...set];
+        render();
+        await saveDeen();
+      };
+    });
+
+    document.querySelectorAll('[data-dhikr-preset]').forEach((btn) => {
+      btn.onclick = () => {
+        tasbihState.presetId = btn.dataset.dhikrPreset;
+        tasbihState.count = 0;
+        render();
+      };
+    });
+
+    let tasbihSaveT = null;
+    document.getElementById('btn-tasbih-tap')?.addEventListener('click', () => {
+      const d = ensureDeen();
+      tasbihState.count += 1;
+      d.dhikrTotal[todayKey] = Number(d.dhikrTotal[todayKey] || 0) + 1;
+      caveAudio.tick();
+      // In-place DOM update for instant zero-lag tapping + debounced Atlas write
+      const preset = DHIKR_PRESETS.find((x) => x.id === tasbihState.presetId) || DHIKR_PRESETS[0];
+      const orb = document.getElementById('btn-tasbih-tap');
+      if (orb) {
+        const cntEl = orb.querySelector('.display');
+        if (cntEl) cntEl.innerHTML = `${tasbihState.count} <span class="mono text-xs text-[var(--text-dim)]">/ ${preset.target}</span>`;
+        const hintEl = orb.querySelector('span:last-child');
+        if (hintEl) hintEl.textContent = tasbihState.count >= preset.target ? 'Complete — MashaAllah' : 'Tap to count';
+      }
+      const totEl = document.getElementById('dhikr-today-lbl');
+      if (totEl) totEl.textContent = `${d.dhikrTotal[todayKey]} today`;
+      clearTimeout(tasbihSaveT);
+      tasbihSaveT = setTimeout(() => saveDeen(), 500);
+    });
+    document.getElementById('btn-tasbih-reset')?.addEventListener('click', () => { tasbihState.count = 0; render(); });
+
+    document.getElementById('deen-qibla-btn')?.addEventListener('click', () => {
+      if (!navigator.geolocation) { toast('Geolocation unavailable', { tone: 'urgent' }); return; }
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const d = ensureDeen();
+        d.lat = Number(pos.coords.latitude.toFixed(4));
+        d.lng = Number(pos.coords.longitude.toFixed(4));
+        render();
+        await saveDeen();
+        toast('Qibla bearing calibrated', { tone: 'ok' });
+      }, () => toast('Location permission denied', { tone: 'urgent' }));
+    });
+
+    let shukrT = null;
+    document.getElementById('deen-shukr-in')?.addEventListener('input', (e) => {
+      const d = ensureDeen();
+      const val = e.target.value.trim();
+      if (val) d.shukr[todayKey] = val; else delete d.shukr[todayKey];
+      clearTimeout(shukrT);
+      shukrT = setTimeout(() => saveDeen(), 700);
+    });
+
+    document.getElementById('form-add-dua')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = ensureDeen();
+      const text = e.target.querySelector('[name="text"]').value.trim();
+      if (!text) return;
+      d.duas = [{ id: uid('dua'), text, answered: false, createdAt: todayKey }, ...(d.duas || [])];
+      render(); await saveDeen();
+    });
+    document.querySelectorAll('[data-toggle-dua]').forEach((b) => {
+      b.onclick = async () => {
+        const d = ensureDeen();
+        const item = (d.duas || []).find((x) => x.id === b.dataset.toggleDua);
+        if (!item) return;
+        item.answered = !item.answered;
+        render(); await saveDeen();
+      };
+    });
+    document.querySelectorAll('[data-del-dua]').forEach((b) => {
+      b.onclick = async () => {
+        const d = ensureDeen();
+        d.duas = (d.duas || []).filter((x) => x.id !== b.dataset.delDua);
+        render(); await saveDeen();
+      };
+    });
+
+    document.getElementById('form-add-sadaqah')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = ensureDeen();
+      const fd = new FormData(e.target);
+      const note = String(fd.get('note') || '').trim();
+      if (!note) return;
+      d.sadaqah = [{ id: uid('sdq'), date: todayKey, note, amount: Math.max(0, Number(fd.get('amount') || 0)) }, ...(d.sadaqah || [])];
+      render(); await saveDeen();
+      toast('Good deed logged', { tone: 'ok' });
+    });
+    document.querySelectorAll('[data-del-sadaqah]').forEach((b) => {
+      b.onclick = async () => {
+        const d = ensureDeen();
+        d.sadaqah = (d.sadaqah || []).filter((x) => x.id !== b.dataset.delSadaqah);
+        render(); await saveDeen();
+      };
+    });
+  }
+
+  if (activeTab === 'progress' && progressMode === 'protocols') {
+    document.getElementById('btn-revert-proto')?.addEventListener('click', revertLastProtocol);
+    document.querySelectorAll('[data-run-proto]').forEach((b) => {
+      b.onclick = () => {
+        const p = (state.meta?.protocols?.length ? state.meta.protocols : DEFAULT_PROTOCOLS).find((x) => x.id === b.dataset.runProto);
+        if (p) triggerProtocolWithConfirm(p);
+      };
+    });
+    document.querySelectorAll('[data-del-proto]').forEach((b) => {
+      b.onclick = async () => {
+        const cur = state.meta?.protocols?.length ? [...state.meta.protocols] : [...DEFAULT_PROTOCOLS];
+        state.meta.protocols = cur.filter((x) => x.id !== b.dataset.delProto);
+        render();
+        await sync.send('PATCH', '/api/meta', { protocols: state.meta.protocols }, state);
+        toast('Protocol removed');
+      };
+    });
+    document.getElementById('btn-new-proto')?.addEventListener('click', () => {
+      openModal({
+        title: 'Create Custom Contingency Protocol',
+        submitLabel: 'Save Protocol',
+        maxWidth: 'max-w-md',
+        bodyHtml: `
+          <label class="block text-xs text-[var(--text-muted)]">Protocol Name<input name="name" required placeholder="e.g. Exam Week / Bad Mood" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Trigger (IF...)<input name="trigger" required placeholder="e.g. Feeling overwhelmed or migraine starting" class="field w-full px-3 py-1.5 text-xs mt-1" /></label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block text-xs text-[var(--text-muted)]">Move Tasks<select name="reschedule" class="field w-full px-2 py-1.5 text-xs mt-1"><option value="none">Do not move</option><option value="standard" selected>Moderate/Low only</option><option value="standard_high">Standard + High</option><option value="non_critical">All non-critical</option><option value="all">All open today</option></select></label>
+            <label class="block text-xs text-[var(--text-muted)]">Move By<select name="moveDays" class="field w-full px-2 py-1.5 text-xs mt-1"><option value="1">Tomorrow (+1d)</option><option value="2">+2 days</option><option value="7">Next week (+7d)</option></select></label>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs text-[var(--text-sec)] pt-1">
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="floorMode" checked /> Enable Floor Mode</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="freezeStreak" /> Freeze Streak</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="nightWatch" /> Dim Night Watch</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="logWater" /> Log +0.5L Water</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="stopFocus" /> Pause Focus Timer</label>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="block text-xs text-[var(--text-muted)] col-span-2">Auto-Insert Block (optional)<input name="addBlockTitle" placeholder="e.g. Rest 60m" class="field w-full px-2 py-1.5 text-xs mt-1" /></label>
+            <label class="block text-xs text-[var(--text-muted)]">Mins<input name="addBlockMins" type="number" min="0" max="240" value="0" class="field w-full px-2 py-1.5 text-xs mono mt-1" /></label>
+          </div>
+          <label class="block text-xs text-[var(--text-muted)]">Severity<select name="severity" class="field w-full px-2 py-1.5 text-xs mt-1"><option value="amber">Amber (Warning)</option><option value="crimson">Crimson (Emergency)</option><option value="calm">Green (Reset / Comeback)</option></select></label>
+          <label class="block text-xs text-[var(--text-muted)]">Guidance Note<input name="note" placeholder="Reminder shown when triggered..." class="field w-full px-3 py-1.5 text-xs mt-1" /></label>
+        `,
+        onSubmit: async (fd) => {
+          const proto = {
+            id: uid('cproto'),
+            name: String(fd.get('name') || '').trim(),
+            trigger: String(fd.get('trigger') || '').trim(),
+            note: String(fd.get('note') || '').trim(),
+            severity: String(fd.get('severity') || 'amber'),
+            actions: {
+              reschedule: String(fd.get('reschedule') || 'none'),
+              moveDays: Number(fd.get('moveDays') || 1),
+              floorMode: fd.get('floorMode') === 'on',
+              exitFloorMode: false,
+              freezeStreak: fd.get('freezeStreak') === 'on',
+              nightWatch: fd.get('nightWatch') === 'on',
+              stopFocus: fd.get('stopFocus') === 'on',
+              logWater: fd.get('logWater') === 'on',
+              setMood: '',
+              addBlockTitle: String(fd.get('addBlockTitle') || '').trim(),
+              addBlockMins: Number(fd.get('addBlockMins') || 0),
+              addBlockCategory: 'Personal'
+            }
+          };
+          if (!proto.name) return false;
+          const cur = state.meta?.protocols?.length ? [...state.meta.protocols] : [...DEFAULT_PROTOCOLS];
+          state.meta.protocols = [proto, ...cur];
+          render();
+          await sync.send('PATCH', '/api/meta', { protocols: state.meta.protocols }, state);
+          toast(`Protocol "${proto.name}" saved`, { tone: 'ok' });
+        }
+      });
+    });
+  }
+
   if (activeTab === 'groceries') {
     const staples = [
       { name: 'Eggs', qty: '12 pcs', category: 'Protein' },
@@ -4705,6 +5480,40 @@ async function ensureAuthenticated() {
   state.todos.forEach((t) => { if (!t.dueDate) t.dueDate = isoDate(new Date()); if (!t.recurrence) t.recurrence = 'none'; });
   state.meta = state.meta || {};
   if (state.meta.accentPreset) applyAccent(state.meta.accentPreset);
+  if (state.meta.tonePreset) tonePreset = state.meta.tonePreset;
+  if (!Array.isArray(state.meta.workouts)) state.meta.workouts = [];
+  if (!Array.isArray(state.meta.capsules)) state.meta.capsules = [];
+  if (!Array.isArray(state.meta.decisions)) state.meta.decisions = [];
+  if (!Array.isArray(state.meta.habitStacks)) state.meta.habitStacks = [];
+  if (!state.meta.deen) state.meta.deen = defaultDeen();
+  // Clean legacy null->0 coerced coordinates from earlier save before Qibla guard
+  if (state.meta.deen.lat === 0 && state.meta.deen.lng === 0 && !state.meta.deen.city) {
+    state.meta.deen.lat = null;
+    state.meta.deen.lng = null;
+  }
+  window.addEventListener('online', () => sync.flushQueue());
+  document.addEventListener('visibilitychange', async () => {
+    if (!document.hidden && sync.apiMode && sync.queue.length === 0) {
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+      if (typing) return;
+      try {
+        const r = await fetch('/api/state', { cache: 'no-store' });
+        if (r.ok) {
+          const fresh = await r.json();
+          if (fresh?.meta?.updatedAt && fresh.meta.updatedAt !== state.meta?.updatedAt) {
+            state = fresh;
+            render();
+          }
+        }
+      } catch {}
+    }
+  });
+  if (!Array.isArray(state.meta.protocols) || state.meta.protocols.length === 0) state.meta.protocols = DEFAULT_PROTOCOLS.map((p) => ({ ...p, actions: { ...p.actions } }));
+  if (!Array.isArray(state.meta.protocolLog)) state.meta.protocolLog = [];
+  cachedPrayerTimings = getCachedPrayerTimes(isoDate(new Date()));
+  if (!cachedPrayerTimings && state.meta.deen.city && state.meta.deen.country) {
+    fetchPrayerTimes(state.meta.deen, isoDate(new Date())).then((t) => { if (t) { cachedPrayerTimings = t; if (progressMode === 'deen') render(); } });
+  }
   if (!Array.isArray(state.meta.codeRules) || state.meta.codeRules.length === 0) state.meta.codeRules = DEFAULT_CODE_RULES.map((r) => ({ ...r, logs: {} }));
   if (!Array.isArray(state.meta.contingencies) || state.meta.contingencies.length === 0) state.meta.contingencies = DEFAULT_CONTINGENCIES.map((c) => ({ ...c }));
   if (!Array.isArray(state.meta.scheduleTemplates) || state.meta.scheduleTemplates.length === 0) state.meta.scheduleTemplates = DEFAULT_SCHED_TEMPLATES.map((t) => ({ ...t }));
@@ -4714,6 +5523,26 @@ async function ensureAuthenticated() {
   if (state.habits.some((h) => typeof h.order === 'number')) state.habits.sort((a, b) => Number(a.order ?? 99) - Number(b.order ?? 99));
   if (state.reviews?.length) selectedReviewId = state.reviews[0].id;
   await recordDailyLogin();
+  // Live multi-tab / multi-device SSE sync (#1)
+  if ('EventSource' in window && sync.apiMode && !sseSource) {
+    try {
+      sseSource = new EventSource('/api/events');
+      sseSource.onmessage = async (ev) => {
+        try {
+          const msg = JSON.parse(ev.data || '{}');
+          if (msg.source === 'connected' || msg.source === 'quick-add' || msg.source === 'restore') {
+            if (msg.source !== 'connected') {
+              const fresh = await sync.bootstrap(buildSeedData);
+              if (fresh) { state = fresh; render(); }
+            }
+          }
+        } catch {}
+      };
+    } catch {}
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); triggerSpeakBriefing(); }
+  });
   render();
   loadFocusState();
   renderFocus();

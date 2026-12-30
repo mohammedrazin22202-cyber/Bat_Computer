@@ -333,14 +333,26 @@ export class Holo3D {
           }
         }
       } else if (this.mode === 'city') {
-        const meshes = CITY.map((b) => ({
-          b,
-          ...drawBox(cx, cy, fov, dist, b.x, b.z, b.w, b.h,
-            b.isWayne ? `rgba(${amber}, 0.9)` : b.isArkham ? `rgba(${red}, 0.82)` : `rgba(${steel}, 0.16)`,
-            b.isWayne ? `rgba(${amber}, 0.34)` : b.isArkham ? `rgba(${red}, 0.25)` : `rgba(14, 15, 20, ${isLight ? 0.55 : 0.94})`,
-            b.isWayne ? `rgba(${amber}, 0.18)` : b.isArkham ? `rgba(${red}, 0.14)` : `rgba(8, 9, 12, ${isLight ? 0.4 : 0.96})`,
-            b.isWayne ? `rgba(${amber}, 1)` : b.isArkham ? `rgba(${red}, 0.9)` : `rgba(${steel}, 0.3)`, 76)
-        })).filter((m) => m.faces);
+        const stNow = getState ? getState() : {};
+        const goalAvg = (stNow.goals || []).length
+          ? stNow.goals.reduce((s, g) => s + Math.min(1, Number(g.current || 0) / Math.max(1, Number(g.target || 1))), 0) / stNow.goals.length
+          : 0.3;
+        const wk = getWeekDays(0);
+        const litRatio = (stNow.habits || []).length && isHabitDone
+          ? wk.reduce((s, d) => s + stNow.habits.filter((h) => isHabitDone(h, d.key)).length, 0) / Math.max(1, wk.length * stNow.habits.length)
+          : 0.5;
+        const meshes = CITY.map((b, idx) => {
+          const lit = !b.isWayne && !b.isArkham && (idx / CITY.length) < litRatio;
+          const dynH = b.isWayne ? b.h * (0.68 + goalAvg * 0.55) : lit ? b.h * (0.85 + goalAvg * 0.3) : b.h * 0.72;
+          return {
+            b, lit,
+            ...drawBox(cx, cy, fov, dist, b.x, b.z, b.w, dynH,
+              b.isWayne ? `rgba(${amber}, 0.94)` : b.isArkham ? `rgba(${red}, 0.85)` : lit ? `rgba(${amber}, 0.42)` : `rgba(${steel}, 0.14)`,
+              b.isWayne ? `rgba(${amber}, 0.38)` : b.isArkham ? `rgba(${red}, 0.25)` : lit ? `rgba(${amber}, 0.14)` : `rgba(14, 15, 20, ${isLight ? 0.55 : 0.94})`,
+              b.isWayne ? `rgba(${amber}, 0.22)` : b.isArkham ? `rgba(${red}, 0.14)` : lit ? `rgba(${amber}, 0.08)` : `rgba(8, 9, 12, ${isLight ? 0.4 : 0.96})`,
+              b.isWayne ? `rgba(${amber}, 1)` : b.isArkham ? `rgba(${red}, 0.9)` : lit ? `rgba(${amber}, 0.55)` : `rgba(${steel}, 0.24)`, 76)
+          };
+        }).filter((m) => m.faces);
         meshes.sort((a, b) => b.depth - a.depth);
         meshes.forEach((m) => {
           m.faces.sort((a, b) => b.depth - a.depth);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'batcomputer-v2';
+const CACHE_NAME = 'batcomputer-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -17,7 +17,15 @@ const STATIC_ASSETS = [
   '/js/insights-engine.js',
   '/js/rituals.js',
   '/js/finance.js',
-  '/js/shortcuts.js'
+  '/js/shortcuts.js',
+  '/js/audio-mixer.js',
+  '/js/tone.js',
+  '/js/calendar-ics.js',
+  '/js/workout.js',
+  '/js/sos-cockpit.js',
+  '/js/rpg-vault.js',
+  '/js/deen.js',
+  '/js/protocols.js'
 ];
 
 self.addEventListener('install', (event) => {
