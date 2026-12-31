@@ -25,6 +25,7 @@ export function createShortcutHandler({ isBlocked, navigate, focusClearHead }) {
         i: ['progress', 'insights'],
         y: ['progress', 'year'],
         f: ['progress', 'finance'],
+        j: ['journal'],
         l: ['groceries']
       };
       if (routes[k]) {

@@ -11,10 +11,17 @@ import {
 import { computeCorrelations, computeWeeklyDigest } from '../public/js/insights-engine.js';
 import { computeFinanceStats } from '../public/js/finance.js';
 import { parseIcsEvents, exportBlocksToIcs, autoPlanDay } from '../public/js/calendar-ics.js';
-import { computeWorkoutStats } from '../public/js/workout.js';
+import { computeWorkoutStats, computeMuscleLevels } from '../public/js/workout.js';
 import { computeMementoMori, computeSeasonRank } from '../public/js/rpg-vault.js';
 import { computeQiblaBearing, computePrayerStreak, getNextPrayer } from '../public/js/deen.js';
 import { DEFAULT_PROTOCOLS, previewProtocol, applyProtocolToState } from '../public/js/protocols.js';
+import {
+  countWords, computeJournalStats, filterJournalEntries,
+  parseTagsInput, formatJournalMarkdown
+} from '../public/js/journal.js';
+import {
+  normalizeNutrition, computeDayNutrition, computeWeeklyCalories
+} from '../public/js/nutrition.js';
 
 test('parseTimeToMin parses 12h and 24h formats', () => {
   assert.equal(parseTimeToMin('gym 6pm'), 18 * 60);
@@ -186,4 +193,64 @@ test('headache protocol moves only moderate/low tasks and saves revert snapshot'
   assert.equal(state.meta.floorModeDate, '2026-12-29');
   assert.equal(res.addedBlock.durationMins, 60);
   assert.equal(res.movedTodos[0].oldDueDate, '2026-12-29');
+});
+
+test('computeMuscleLevels makes trained muscle stronger than untrained ones', () => {
+  const res = computeMuscleLevels([
+    { date: '2026-12-30', split: 'push', exercise: 'Bench Press' },
+    { date: '2026-12-30', split: 'push', exercise: 'Chest Fly' }
+  ], '2026-12-30');
+  assert.equal(res.countsToday.chest, 2);
+  assert.equal(res.levels.chest, 75);
+  assert.equal(res.levels.legs, 0);
+  assert.ok(res.levels.chest > res.levels.legs);
+});
+
+test('journal helpers compute streaks, filter, parse tags, and export Markdown', () => {
+  const entries = [
+    { id: 'j1', date: '2026-12-30', time: '08:15', title: 'Morning clarity', body: 'Slept well and prayed Fajr.', category: 'daily', mood: 'sharp', tags: ['fajr', 'morning'], pinned: true },
+    { id: 'j2', date: '2026-12-29', time: '22:00', title: 'Late reflection', body: 'Cut distractions tomorrow.', category: 'reflection', mood: 'tired', tags: ['reset'], pinned: false },
+    { id: 'j3', date: '2026-12-27', time: '14:00', title: 'App idea', body: 'Keep UI calm.', category: 'idea', mood: 'locked', tags: ['app'], pinned: false }
+  ];
+  assert.equal(countWords('Slept well and prayed Fajr.'), 5);
+  const stats = computeJournalStats(entries, '2026-12-30');
+  assert.equal(stats.totalEntries, 3);
+  assert.equal(stats.streak, 2);
+  assert.equal(stats.pinnedCount, 1);
+  assert.equal(stats.todayWritten, true);
+
+  assert.equal(filterJournalEntries(entries, { query: 'fajr' }).length, 1);
+  assert.equal(filterJournalEntries(entries, { category: 'idea' })[0].id, 'j3');
+  assert.equal(filterJournalEntries(entries, { pinnedOnly: true })[0].id, 'j1');
+
+  assert.deepEqual(parseTagsInput(' #Work, lesson, Work, bad tag! '), ['work', 'lesson', 'badtag']);
+
+  const md = formatJournalMarkdown(entries);
+  assert.ok(md.includes('## Morning clarity'));
+  assert.ok(md.includes('#fajr'));
+  assert.ok(md.includes('Mood: Sharp'));
+});
+
+test('nutrition helpers sum calories, macros, remaining kcal, and 7-day average', () => {
+  const nut = normalizeNutrition({
+    targets: { calories: 2000, protein: 140, carbs: 200, fat: 65 },
+    logs: [
+      { id: 'f1', date: '2026-12-30', meal: 'breakfast', name: 'Eggs', calories: 300, protein: 24, carbs: 2, fat: 20 },
+      { id: 'f2', date: '2026-12-30', meal: 'lunch', name: 'Chicken Bowl', calories: 650, protein: 50, carbs: 65, fat: 15 },
+      { id: 'f3', date: '2026-12-29', meal: 'dinner', name: 'Salmon Rice', calories: 750, protein: 45, carbs: 60, fat: 25 }
+    ]
+  });
+  const d = computeDayNutrition(nut, '2026-12-30');
+  assert.equal(d.calories, 950);
+  assert.equal(d.protein, 74);
+  assert.equal(d.carbs, 67);
+  assert.equal(d.fat, 35);
+  assert.equal(d.remaining, 1050);
+  assert.equal(d.over, false);
+  assert.equal(d.mealTotals.breakfast, 300);
+  assert.equal(d.mealTotals.lunch, 650);
+
+  const wk = computeWeeklyCalories(nut, '2026-12-30');
+  assert.equal(wk.days.length, 7);
+  assert.equal(wk.avg, 850);
 });

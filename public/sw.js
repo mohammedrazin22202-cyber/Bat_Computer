@@ -1,4 +1,4 @@
-const CACHE_NAME = 'batcomputer-v6';
+const CACHE_NAME = 'batcomputer-v14';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -22,10 +22,13 @@ const STATIC_ASSETS = [
   '/js/tone.js',
   '/js/calendar-ics.js',
   '/js/workout.js',
+  '/js/nutrition.js',
   '/js/sos-cockpit.js',
   '/js/rpg-vault.js',
   '/js/deen.js',
-  '/js/protocols.js'
+  '/js/protocols.js',
+  '/js/journal.js',
+  '/js/info-tabs.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -49,15 +52,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request).then((res) => {
-        if (res && res.ok && url.origin === self.location.origin) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
+    fetch(request).then((res) => {
+      if (res && res.ok && url.origin === self.location.origin) {
+        const clone = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+      }
+      return res;
+    }).catch(() => caches.match(request))
   );
 });

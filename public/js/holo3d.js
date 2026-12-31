@@ -165,9 +165,8 @@ export class Holo3D {
       const width = rect.width, height = rect.height;
       const cx = width / 2, cy = height / 2 + 2;
       const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      const isNight = document.documentElement.getAttribute('data-watch') === 'night';
-      const amber = isNight ? '239,68,68' : isLight ? '158,107,5' : '242,184,36';
-      const red = isNight ? '255,110,110' : isLight ? '185,28,28' : '224,49,49';
+      const amber = isLight ? '158,107,5' : '242,184,36';
+      const red = isLight ? '185,28,28' : '224,49,49';
       const steel = isLight ? '90,95,105' : '155,165,180';
       const state = getState();
 
@@ -283,9 +282,7 @@ export class Holo3D {
           faces.push({
             depth: (f3[i][2] + f3[j][2] + b3[i][2] + b3[j][2]) / 4,
             pts: [fP[i], fP[j], bP[j], bP[i]],
-            fill: isNight
-              ? `rgba(${Math.round(115 + lit * 124)}, ${Math.round(24 + lit * 34)}, ${Math.round(24 + lit * 32)}, 0.96)`
-              : `rgba(${Math.round(96 + lit * 135)}, ${Math.round(74 + lit * 102)}, ${Math.round(28 + lit * 30)}, 0.96)`,
+            fill: `rgba(${Math.round(96 + lit * 135)}, ${Math.round(74 + lit * 102)}, ${Math.round(28 + lit * 30)}, 0.96)`,
             stroke: `rgba(${amber}, 0.28)`,
             lw: 0.45
           });

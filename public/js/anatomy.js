@@ -32,10 +32,23 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
   const selCore = selectedZone === 'core';
   const selLegs = selectedZone === 'legs';
 
-  // Muscle energy opacities
-  const pecFill = showMuscle ? pctColor(strPct, gold) : 'rgba(255,255,255,0.02)';
-  const coreFill = showMuscle ? pctColor(recPct, recPct < 45 ? crim : gold) : 'rgba(255,255,255,0.02)';
-  const legFill = showMuscle ? pctColor(endPct, gold) : 'rgba(255,255,255,0.02)';
+  // Per-muscle intensity driven by real logged workouts (falls back to overall strength/endurance/recovery when none logged)
+  const ml = stats.muscles || {};
+  const mPct = (k, fallback) => (ml[k] !== undefined ? Math.round(ml[k]) : fallback);
+  const chestPct = mPct('chest', strPct);
+  const backPct = mPct('back', strPct);
+  const shldrPct = mPct('shoulders', strPct);
+  const armsPct = mPct('arms', strPct);
+  const corePct = mPct('core', recPct);
+  const legsPct = mPct('legs', endPct);
+
+  const chestFill = showMuscle ? pctColor(chestPct, gold) : 'rgba(255,255,255,0.02)';
+  const backFill = showMuscle ? pctColor(backPct, gold) : 'rgba(255,255,255,0.02)';
+  const shldrFill = showMuscle ? pctColor(shldrPct, gold) : 'rgba(255,255,255,0.02)';
+  const armsFill = showMuscle ? pctColor(armsPct, gold) : 'rgba(255,255,255,0.02)';
+  const coreFill = showMuscle ? pctColor(corePct, corePct < 20 ? crim : gold) : 'rgba(255,255,255,0.02)';
+  const legFill = showMuscle ? pctColor(legsPct, gold) : 'rgba(255,255,255,0.02)';
+  const pecFill = chestFill;
   const headFill = showNeural ? pctColor(mindPct, plat) : 'rgba(255,255,255,0.02)';
 
   const bodyStroke = layer === 'neural'
@@ -113,25 +126,25 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
       <path d="M200 146 L195 137 L186 135 L176 131 L167 132 L176 141 L183 139 L190 145 L195 141 Z M200 146 L205 137 L214 135 L224 131 L233 132 L224 141 L217 139 L210 145 L205 141 Z"
         fill="rgba(${gold},${(0.18 + stats.strength * 0.52).toFixed(2)})" stroke="rgba(${gold},${(0.30 + stats.strength * 0.55).toFixed(2)})" stroke-width="0.6"/>
 
-      <!-- Grounded sculpted deltoid / arm joints (seamless overlap, no dark cracks) -->
+      <!-- Grounded sculpted deltoid / shoulders -->
       <path d="M159 112 C143 114 134 127 136 146 L151 153 C156 140 158 128 162 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
+        fill="${shldrFill}" stroke="rgba(${gold},${strokeAlpha(shldrPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
       <path d="M241 112 C257 114 266 127 264 146 L249 153 C244 140 242 128 238 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
-      <circle cx="144" cy="149" r="7" fill="${pecFill}" opacity="0.85"/>
-      <circle cx="256" cy="149" r="7" fill="${pecFill}" opacity="0.85"/>
+        fill="${shldrFill}" stroke="rgba(${gold},${strokeAlpha(shldrPct, selUpper)})" stroke-width="${selUpper ? 1.5 : 0.9}"/>
+      <circle cx="144" cy="149" r="7" fill="${shldrFill}" opacity="0.85"/>
+      <circle cx="256" cy="149" r="7" fill="${shldrFill}" opacity="0.85"/>
 
       <path d="M137 148 C131 164 129 180 133 192 L147 191 C152 178 153 164 151 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.9"/>
       <path d="M263 148 C269 164 271 180 267 192 L253 191 C248 178 247 164 249 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
-      <ellipse cx="140" cy="192" rx="7" ry="4.5" fill="${pecFill}" opacity="0.85"/>
-      <ellipse cx="260" cy="192" rx="7" ry="4.5" fill="${pecFill}" opacity="0.85"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.9"/>
+      <ellipse cx="140" cy="192" rx="7" ry="4.5" fill="${armsFill}" opacity="0.85"/>
+      <ellipse cx="260" cy="192" rx="7" ry="4.5" fill="${armsFill}" opacity="0.85"/>
 
       <path d="M133 194 C126 208 122 224 122 239 L132 242 C139 226 144 210 146 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.9"/>
       <path d="M267 194 C274 208 278 224 278 239 L268 242 C261 226 256 210 254 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.9"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.9"/>
 
       <!-- Grounded clenched hands -->
       <path d="M121 241 C116 247 115 258 120 264 L128 264 C133 257 134 248 131 242 Z"
@@ -189,25 +202,25 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
     <g data-bio-zone="upper" class="anat-zone" role="button" tabindex="0">
       <!-- Diamond Trapezius & Upper Back -->
       <path d="M191 84 L162 110 L200 162 L238 110 L209 84 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="${selUpper ? 1.6 : 1}"/>
+        fill="${backFill}" stroke="rgba(${gold},${strokeAlpha(backPct, selUpper)})" stroke-width="${selUpper ? 1.6 : 1}"/>
       <!-- Wide Lat V-wings -->
       <path d="M161 118 C148 134 150 162 162 184 L198 214 L198 162 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${backFill}" stroke="rgba(${gold},${strokeAlpha(backPct, selUpper)})" stroke-width="1"/>
       <path d="M239 118 C252 134 250 162 238 184 L202 214 L202 162 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${backFill}" stroke="rgba(${gold},${strokeAlpha(backPct, selUpper)})" stroke-width="1"/>
       <!-- Rear Delts + Triceps + Forearms + Hands -->
       <path d="M159 112 C143 114 134 127 136 146 L151 153 C156 140 158 128 162 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${shldrFill}" stroke="rgba(${gold},${strokeAlpha(shldrPct, selUpper)})" stroke-width="1"/>
       <path d="M241 112 C257 114 266 127 264 146 L249 153 C244 140 242 128 238 118 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${shldrFill}" stroke="rgba(${gold},${strokeAlpha(shldrPct, selUpper)})" stroke-width="1"/>
       <path d="M137 148 C131 164 129 180 133 192 L147 191 C152 178 153 164 151 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="1"/>
       <path d="M263 148 C269 164 271 180 267 192 L253 191 C248 178 247 164 249 152 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="1"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="1"/>
       <path d="M133 194 C126 208 122 224 122 239 L132 242 C139 226 144 210 146 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.95"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.95"/>
       <path d="M267 194 C274 208 278 224 278 239 L268 242 C261 226 256 210 254 194 Z"
-        fill="${pecFill}" stroke="rgba(${gold},${strokeAlpha(strPct, selUpper)})" stroke-width="0.95"/>
+        fill="${armsFill}" stroke="rgba(${gold},${strokeAlpha(armsPct, selUpper)})" stroke-width="0.95"/>
       <path d="M121 241 C116 247 115 258 120 264 L128 264 C133 257 134 248 131 242 Z" fill="rgba(255,255,255,0.04)" stroke="${bodyStroke}" stroke-width="0.95"/>
       <path d="M279 241 C284 247 285 258 280 264 L272 264 C267 257 266 248 269 242 Z" fill="rgba(255,255,255,0.04)" stroke="${bodyStroke}" stroke-width="0.95"/>
     </g>
@@ -244,19 +257,19 @@ export function renderAnatomySvg({ stats, layer = 'all', view = 'front', selecte
         <text x="300" y="45" fill="${selMind ? '#dbeafe' : 'var(--text)'}" letter-spacing="0.08em">MIND</text>
         <text x="300" y="59" fill="rgba(${plat},0.95)">${mindPct}%</text>
       </g>
-      <!-- STRENGTH -->
+      <!-- CHEST / BACK -->
       <g data-bio-zone="upper" class="cursor-pointer">
         <line x1="141" y1="138" x2="96" y2="138" stroke="rgba(${gold},${selUpper ? 0.95 : 0.45})" stroke-width="1"/>
         <circle cx="141" cy="138" r="2.8" fill="rgba(${gold},1)"/>
-        <text x="88" y="135" text-anchor="end" fill="${selUpper ? 'var(--amber)' : 'var(--text)'}" letter-spacing="0.08em">STRENGTH</text>
-        <text x="88" y="149" text-anchor="end" fill="var(--amber)">${strPct}%</text>
+        <text x="88" y="135" text-anchor="end" fill="${selUpper ? 'var(--amber)' : 'var(--text)'}" letter-spacing="0.08em">${view === 'back' ? 'BACK' : 'CHEST'}</text>
+        <text x="88" y="149" text-anchor="end" fill="var(--amber)">${view === 'back' ? backPct : chestPct}%</text>
       </g>
-      <!-- RECOVERY -->
+      <!-- CORE -->
       <g data-bio-zone="core" class="cursor-pointer">
-        <line x1="236" y1="196" x2="292" y2="196" stroke="rgba(${recPct < 45 ? crim : gold},${selCore ? 0.95 : 0.45})" stroke-width="1"/>
-        <circle cx="236" cy="196" r="2.8" fill="rgba(${recPct < 45 ? crim : gold},1)"/>
-        <text x="300" y="193" fill="${selCore ? (recPct < 45 ? '#fca5a5' : 'var(--amber)') : 'var(--text)'}" letter-spacing="0.08em">RECOVERY</text>
-        <text x="300" y="207" fill="${recPct < 45 ? '#f87171' : 'var(--amber)'}">${recPct}%</text>
+        <line x1="236" y1="196" x2="292" y2="196" stroke="rgba(${corePct < 20 ? crim : gold},${selCore ? 0.95 : 0.45})" stroke-width="1"/>
+        <circle cx="236" cy="196" r="2.8" fill="rgba(${corePct < 20 ? crim : gold},1)"/>
+        <text x="300" y="193" fill="${selCore ? (corePct < 20 ? '#fca5a5' : 'var(--amber)') : 'var(--text)'}" letter-spacing="0.08em">CORE</text>
+        <text x="300" y="207" fill="${corePct < 20 ? '#f87171' : 'var(--amber)'}">${corePct}%</text>
       </g>
       <!-- ENDURANCE -->
       <g data-bio-zone="legs" class="cursor-pointer">

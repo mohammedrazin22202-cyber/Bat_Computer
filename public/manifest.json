@@ -1,6 +1,6 @@
 {
-  "name": "Batcomputer — 2027 Life Planner",
-  "short_name": "Batcomputer",
+  "name": "Oracle",
+  "short_name": "Oracle",
   "description": "Batman-themed 2027 discipline, time-blocking, habit, goal, and journal operating system.",
   "start_url": "/",
   "display": "standalone",

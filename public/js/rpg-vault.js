@@ -3,6 +3,8 @@
 // 90-Day Seasons & Monthly Wrapped Poster, Time-Capsule Vault, Decision Journal w/ Calibration %,
 // Habit-Stacking Domino Builder, and 2027 Annual Case File Printable Keepsake.
 
+import { infoBtn, infoBox } from './info-tabs.js';
+
 export function computeMementoMori(now = new Date(), flagshipGoal = null) {
   const year = 2027;
   const targetStart = new Date(year, 0, 1);
@@ -91,10 +93,11 @@ export function renderHabitStacksPanel(state, todayKey, esc, ICONS) {
       <div class="flex items-center justify-between gap-2">
         <div>
           <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Domino Chains</p>
-          <h3 class="display text-sm font-bold uppercase text-[var(--text)]">Habit Stacks</h3>
+          <h3 class="display text-sm font-bold uppercase text-[var(--text)] flex items-center gap-2">Habit Stacks ${infoBtn('prog-stacks')}</h3>
         </div>
         <button id="btn-add-stack" class="btn-secondary px-2.5 py-1 text-xs">+ Stack</button>
       </div>
+      ${infoBox('prog-stacks')}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         ${stacks.map((stk) => {
           const steps = stk.steps || [];

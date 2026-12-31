@@ -1,7 +1,7 @@
 /* Batcomputer 2027 — Master Smoked-Glass Design System
    Unified corner radii (10px panels · 6px controls · 4px chips), custom dark scrollbar,
    zero moiré shimmer, crisp :focus-visible rings, dark native selects, real slate Light Mode,
-   tactical ruby Night Watch, and clean Gotham atmosphere. */
+   tactical Gotham atmosphere. */
 
 :root {
   color-scheme: dark;
@@ -89,17 +89,6 @@ html[data-theme="light"] {
   --shadow-md: 0 20px 48px -20px rgba(15, 23, 42, 0.20);
 }
 
-/* Night Watch — Refined Tactical Ruby Stealth (not exploding-reactor neon red!) */
-html[data-watch="night"] {
-  --amber: #d94646;
-  --amber-hot: #eb5c5c;
-  --amber-soft: rgba(217, 70, 70, 0.13);
-  --amber-line: rgba(217, 70, 70, 0.44);
-  --platinum: #e87979;
-  --platinum-soft: rgba(232, 121, 121, 0.11);
-  --ink-on-amber: #ffffff;
-}
-
 *, *::before, *::after { box-sizing: border-box; }
 
 /* Kill ugly bright-grey OS scrollbars globally */
@@ -147,9 +136,6 @@ body {
 html[data-theme="light"] #scene-bg {
   filter: brightness(1.22) saturate(0.08) opacity(0.09);
 }
-html[data-watch="night"] #scene-bg {
-  filter: contrast(1.12) brightness(0.46) saturate(0.28) sepia(0.32) hue-rotate(-36deg);
-}
 
 /* Subtle searchlight beam anchored cleanly outside right-hand window */
 #scene-signal {
@@ -161,9 +147,6 @@ html[data-watch="night"] #scene-bg {
   filter: blur(26px);
   animation: signalSweep 20s ease-in-out infinite alternate;
   mix-blend-mode: screen;
-}
-html[data-watch="night"] #scene-signal {
-  background: conic-gradient(from 196deg at 86% 24%, transparent 0deg, rgba(217, 70, 70, 0.14) 9deg, transparent 22deg);
 }
 @keyframes signalSweep {
   from { transform: rotate(-5deg); opacity: 0.7; }
@@ -194,9 +177,6 @@ html[data-theme="light"] #scene-signal { display: none; }
   transform: perspective(500px) rotateY(-22deg) rotateX(8deg);
 }
 .sky-disc svg { width: 100%; height: auto; opacity: 0.82; }
-html[data-watch="night"] .sky-disc {
-  background: radial-gradient(circle, rgba(235, 92, 92, 0.85) 0%, rgba(185, 28, 28, 0.42) 50%, transparent 78%);
-}
 @keyframes skyDrift {
   from { transform: translate(-8px, 6px) scale(0.96); }
   to { transform: translate(6px, -6px) scale(1.03); }
@@ -446,12 +426,6 @@ html[data-theme="light"] .btn-primary {
   color: #f8fafc !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 0 #020617, 0 8px 18px -8px rgba(15, 23, 42, 0.5);
 }
-html[data-watch="night"] .btn-primary {
-  background: linear-gradient(180deg, #ef5a5a 0%, #c82323 55%, #961616 100%);
-  border-color: rgba(255, 145, 145, 0.62);
-  color: #fff !important;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.38), 0 2px 0 rgba(0,0,0,0.45), 0 10px 26px -8px rgba(220, 38, 38, 0.82);
-}
 
 .btn-secondary {
   position: relative;
@@ -533,11 +507,6 @@ html[data-theme="light"] .btn-secondary {
   border-color: #ffe88a;
   transform: translateY(-1px);
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4), 0 8px 20px -6px rgba(244, 196, 48, 0.72);
-}
-html[data-watch="night"] .btn-habit-go:hover {
-  background: linear-gradient(180deg, #ef5a5a 0%, #c82323 100%);
-  color: #ffffff !important;
-  border-color: #ff9999;
 }
 .btn-habit-go:active { transform: translateY(1px) scale(0.96); }
 html[data-theme="light"] .btn-habit-go:hover {
@@ -859,9 +828,9 @@ html[data-theme="light"] .bar-track { background: rgba(15, 23, 42, 0.10); }
   right: 12px;
   z-index: 40;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
-  padding: 6px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  padding: 6px 4px;
   border-radius: 10px;
   background: var(--glass-strong);
   backdrop-filter: blur(22px);
@@ -912,9 +881,6 @@ html[data-theme="light"] .bar-track { background: rgba(15, 23, 42, 0.10); }
 }
 .water-dot { width: 8px; height: 8px; border-radius: 999px; border: 1px solid rgba(56, 189, 248, 0.4); background: transparent; transition: all 0.18s ease; }
 .water-dot.on { background: #38bdf8; border-color: #bae6fd; box-shadow: 0 0 6px rgba(56, 189, 248, 0.8); }
-html[data-watch="night"] .water-vessel { border-color: rgba(244, 63, 94, 0.5); background: rgba(244, 63, 94, 0.06); }
-html[data-watch="night"] .water-fill { background: linear-gradient(180deg, rgba(244, 63, 94, 0.85), rgba(159, 18, 57, 0.95)); box-shadow: 0 -2px 10px rgba(244, 63, 94, 0.6); }
-html[data-watch="night"] .water-dot.on { background: #fb7185; border-color: #fecdd3; box-shadow: 0 0 6px rgba(244, 63, 94, 0.8); }
 
 .habit-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--card-soft); border: 1px solid var(--line-soft); display: inline-block; }
 .habit-dot.on { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 4px rgba(244, 196, 48, 0.55); }
@@ -1106,6 +1072,71 @@ html[data-accent="silver"] .mood-btn.on {
 }
 .tasbih-orb:hover { border-color: #34d399; box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.25), 0 0 36px -8px rgba(52, 211, 153, 0.72); }
 .tasbih-orb:active { transform: scale(0.95); }
+
+/* Focus Dim Mode: dulls surrounding chrome when Focus Timer is running */
+body.is-focusing .shell {
+  opacity: 0.24;
+  filter: grayscale(0.55) brightness(0.68);
+  transition: opacity 0.4s ease, filter 0.4s ease;
+}
+body.is-focusing .shell:hover {
+  opacity: 0.58;
+  filter: grayscale(0.2) brightness(0.85);
+}
+#focus-root { position: relative; z-index: 50; }
+#focus-root .panel {
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.95), 0 0 0 1px var(--amber-line), 0 0 40px -16px rgba(244, 196, 48, 0.45);
+}
+
+/* Custom Right-Click Context Menu */
+.ctx-menu {
+  position: fixed; z-index: 80; min-width: 185px;
+  padding: 6px; border-radius: 8px;
+  background: var(--glass-strong); backdrop-filter: blur(22px);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 42px -12px rgba(0, 0, 0, 0.92);
+}
+.ctx-item {
+  width: 100%; text-align: left; padding: 7px 10px; border-radius: 5px;
+  font-family: var(--mono-font); font-size: 11px; color: var(--text-sec);
+  cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ctx-item:hover { background: var(--amber-soft); color: var(--amber); }
+.ctx-item.active { color: var(--amber); font-weight: 700; }
+.ctx-item.danger:hover { background: var(--crimson-soft); color: var(--crimson); }
+.ctx-sep { height: 1px; background: var(--line-soft); margin: 4px 0; }
+
+/* Toggleable Mini Info Tab System (per module & sub-module) */
+.info-toggle {
+  width: 19px; height: 19px; min-width: 19px;
+  border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: Georgia, serif; font-style: italic; font-weight: 700; font-size: 11px; line-height: 1;
+  color: var(--text-dim);
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: all 0.14s ease;
+  vertical-align: middle;
+}
+.info-toggle:hover { color: var(--amber); border-color: var(--amber-line); background: var(--amber-soft); }
+.info-toggle.on { color: #0b0e14; background: var(--amber); border-color: var(--amber); box-shadow: 0 0 10px -2px rgba(244, 196, 48, 0.7); }
+
+.info-panel {
+  display: none;
+  margin-top: 6px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border-left: 2.5px solid var(--amber);
+  background: rgba(244, 196, 48, 0.06);
+  color: var(--text-sec);
+  font-family: var(--sans-font);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.info-panel.open { display: block; animation: infoDrop 0.16s ease; }
+@keyframes infoDrop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .scroll-thin::-webkit-scrollbar { height: 4px; width: 4px; }

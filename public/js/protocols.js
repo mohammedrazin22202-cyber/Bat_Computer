@@ -13,11 +13,11 @@ export const DEFAULT_PROTOCOLS = [
     id: 'proto-headache',
     name: 'Headache / Migraine',
     trigger: 'Throbbing headache, eye strain, or light sensitivity',
-    note: 'Drink water, dim the screen (Night Watch ON), step away from bright screens, and rest in a quiet room.',
+    note: 'Drink water, step away from bright screens, and rest in a quiet room.',
     severity: 'crimson',
     actions: {
       reschedule: 'standard', moveDays: 1, floorMode: true, exitFloorMode: false,
-      freezeStreak: false, nightWatch: true, stopFocus: true, logWater: true,
+      freezeStreak: false, stopFocus: true, logWater: true,
       setMood: 'tired', addBlockTitle: 'Rest & Dark Room Recovery', addBlockMins: 60, addBlockCategory: 'Personal'
     }
   },
@@ -29,7 +29,7 @@ export const DEFAULT_PROTOCOLS = [
     severity: 'amber',
     actions: {
       reschedule: 'standard_high', moveDays: 1, floorMode: true, exitFloorMode: false,
-      freezeStreak: false, nightWatch: false, stopFocus: false, logWater: true,
+      freezeStreak: false, stopFocus: false, logWater: true,
       setMood: 'low', addBlockTitle: '20m Walk Outside', addBlockMins: 20, addBlockCategory: 'Health'
     }
   },
@@ -41,7 +41,7 @@ export const DEFAULT_PROTOCOLS = [
     severity: 'crimson',
     actions: {
       reschedule: 'all', moveDays: 1, floorMode: true, exitFloorMode: false,
-      freezeStreak: true, nightWatch: true, stopFocus: true, logWater: true,
+      freezeStreak: true, stopFocus: true, logWater: true,
       setMood: 'low', addBlockTitle: 'Full Rest & Fluids', addBlockMins: 120, addBlockCategory: 'Personal'
     }
   },
@@ -53,7 +53,7 @@ export const DEFAULT_PROTOCOLS = [
     severity: 'amber',
     actions: {
       reschedule: 'non_critical', moveDays: 1, floorMode: true, exitFloorMode: false,
-      freezeStreak: true, nightWatch: false, stopFocus: false, logWater: true,
+      freezeStreak: true, stopFocus: false, logWater: true,
       setMood: 'steady', addBlockTitle: '', addBlockMins: 0, addBlockCategory: 'Personal'
     }
   },
@@ -65,7 +65,7 @@ export const DEFAULT_PROTOCOLS = [
     severity: 'crimson',
     actions: {
       reschedule: 'non_critical', moveDays: 1, floorMode: true, exitFloorMode: false,
-      freezeStreak: false, nightWatch: false, stopFocus: false, logWater: false,
+      freezeStreak: false, stopFocus: false, logWater: false,
       setMood: 'steady', addBlockTitle: 'Rapid Reset & Triage', addBlockMins: 15, addBlockCategory: 'Admin'
     }
   },
@@ -77,7 +77,7 @@ export const DEFAULT_PROTOCOLS = [
     severity: 'calm',
     actions: {
       reschedule: 'none', moveDays: 1, floorMode: false, exitFloorMode: true,
-      freezeStreak: false, nightWatch: false, stopFocus: false, logWater: false,
+      freezeStreak: false, stopFocus: false, logWater: false,
       setMood: 'locked', addBlockTitle: 'Deep Work Sprint', addBlockMins: 90, addBlockCategory: 'Deep Work'
     }
   }
@@ -106,7 +106,6 @@ export function previewProtocol(protocol, state, todayKey) {
   if (a.floorMode) effects.push('Enable Floor Mode (minimum targets)');
   if (a.exitFloorMode) effects.push('Restore full targets (exit Floor Mode)');
   if (a.freezeStreak) effects.push(`Freeze streak for ${todayKey}`);
-  if (a.nightWatch) effects.push('Enable Night Watch (dimmed red-light screen)');
   if (a.stopFocus) effects.push('Pause active Focus Timer');
   if (a.logWater) effects.push('Log +0.5L Water');
   if (a.setMood) effects.push(`Log mood: ${a.setMood}`);

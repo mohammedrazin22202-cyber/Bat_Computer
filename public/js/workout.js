@@ -1,5 +1,53 @@
 // Muscle-specific Workout Logger + PR Detector (powers the live Anatomy view!).
 
+import { infoBtn, infoBox } from './info-tabs.js';
+
+// Per-muscle-group intensity calculator (0..100%) driven by real logged workouts!
+const MUSCLE_RULES = [
+  ['chest', /chest|bench|push-?up|fly|dip|pec|incline|decline/i],
+  ['back', /back|pull-?up|row|lat|deadlift|chin-?up|trap|shrug/i],
+  ['shoulders', /shoulder|ohp|overhead|military|lateral|delt|front raise|face pull/i],
+  ['arms', /arm|bicep|tricep|curl|extension|skull|hammer|preacher/i],
+  ['core', /core|ab\b|abs\b|plank|crunch|sit-?up|leg raise|twist|hollow/i],
+  ['legs', /leg|squat|lunge|calf|calves|hamstring|quad|rdl|glute|hip thrust|run|jog|sprint/i]
+];
+
+export function classifyMuscle(exercise, split = 'full') {
+  const txt = String(exercise || '');
+  for (const [m, rx] of MUSCLE_RULES) {
+    if (rx.test(txt)) return m;
+  }
+  if (split === 'push') return 'chest';
+  if (split === 'pull') return 'back';
+  if (split === 'legs') return 'legs';
+  if (split === 'core') return 'core';
+  return 'chest';
+}
+
+export function computeMuscleLevels(workouts, todayKey = '') {
+  const list = Array.isArray(workouts) ? workouts : [];
+  const countsToday = { chest: 0, back: 0, shoulders: 0, arms: 0, core: 0, legs: 0 };
+  const counts7d = { chest: 0, back: 0, shoulders: 0, arms: 0, core: 0, legs: 0 };
+  const ref = todayKey ? new Date(`${todayKey}T00:00:00`) : new Date();
+  const cut = new Date(ref);
+  cut.setDate(cut.getDate() - 6);
+  const cutKey = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`;
+
+  for (const w of list) {
+    const m = classifyMuscle(w.exercise, w.split);
+    const dk = w.date || '';
+    if (dk === todayKey) countsToday[m] += 1;
+    if (dk >= cutKey) counts7d[m] += 1;
+  }
+  const levels = {};
+  for (const m of Object.keys(counts7d)) {
+    // 1 session = 30%, 2 = 60%, 3 = 85%, 4+ = 100% (plus bonus if done today)
+    const raw = counts7d[m] * 30 + (countsToday[m] > 0 ? 15 : 0);
+    levels[m] = Math.min(100, raw);
+  }
+  return { levels, countsToday, counts7d };
+}
+
 export function computeWorkoutStats(workouts) {
   const list = Array.isArray(workouts) ? workouts : [];
   const prMap = new Map(); // exercise.toLowerCase() -> max weightKg
@@ -31,13 +79,14 @@ export function renderWorkoutLogger(state, esc, ICONS) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Strength Telemetry</p>
-          <h3 class="display text-sm font-bold uppercase text-[var(--text)]">Workout Logger & PRs</h3>
+          <h3 class="display text-sm font-bold uppercase text-[var(--text)] flex items-center gap-2">Workout Logger & PRs ${infoBtn('body-workout')}</h3>
         </div>
         <div class="flex items-center gap-1.5">
           <span class="chip" style="color:var(--amber);border-color:var(--amber-line);">${st.count14d} sets/logs (14d)</span>
           <span class="chip">${(st.totalVolume / 1000).toFixed(1)}t vol</span>
         </div>
       </div>
+      ${infoBox('body-workout')}
 
       <form id="form-add-workout" class="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
         <label class="block sm:col-span-2">

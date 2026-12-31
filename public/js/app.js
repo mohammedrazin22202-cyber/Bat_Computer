@@ -17,7 +17,10 @@ import { createShortcutHandler } from './shortcuts.js';
 import { AmbienceMixer } from './audio-mixer.js';
 import { getTone, speakBriefing } from './tone.js';
 import { parseIcsEvents, exportBlocksToIcs, autoPlanDay } from './calendar-ics.js';
-import { computeWorkoutStats, renderWorkoutLogger } from './workout.js';
+import { computeWorkoutStats, computeMuscleLevels, renderWorkoutLogger } from './workout.js';
+import {
+  normalizeNutrition, computeDayNutrition, renderNutritionView
+} from './nutrition.js';
 import { openSosShield, openFocusCockpit } from './sos-cockpit.js';
 import {
   computeMementoMori, renderBossFightView, renderHabitStacksPanel,
@@ -29,6 +32,32 @@ import {
 import {
   DEFAULT_PROTOCOLS, previewProtocol, applyProtocolToState, renderProtocolsView
 } from './protocols.js';
+import {
+  JOURNAL_TEMPLATES, JOURNAL_PROMPTS, countWords, filterJournalEntries,
+  formatJournalMarkdown, formatEntryMarkdown, parseTagsInput,
+  renderJournalListMarkup, renderJournalView
+} from './journal.js';
+import { infoBtn, infoBox, toggleInfoInPlace, setAllInfoOpen } from './info-tabs.js';
+
+// Single delegated click listener — toggles ANY mini info tab in 0ms without re-rendering!
+document.addEventListener('click', (e) => {
+  const prioBtn = e.target.closest?.('[data-toggle-weekly-prio]');
+  if (prioBtn) {
+    e.preventDefault();
+    const list = document.getElementById('weekly-prio-list');
+    const isOpen = list ? list.classList.toggle('hidden') === false : false;
+    try { localStorage.setItem('batcomputer_weekly_prio_open', isOpen ? '1' : '0'); } catch (_) {}
+    prioBtn.setAttribute('aria-expanded', String(isOpen));
+    prioBtn.setAttribute('title', isOpen ? 'Hide weekly priorities' : 'Show weekly priorities');
+    prioBtn.querySelector('svg')?.style.setProperty('transform', isOpen ? 'rotate(180deg)' : 'rotate(0deg)');
+    return;
+  }
+  const btn = e.target.closest?.('[data-info-toggle]');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleInfoInPlace(btn.dataset.infoToggle);
+});
 
 const tasbihState = { presetId: 'subhan', count: 0 };
 let cachedPrayerTimings = null;
@@ -108,19 +137,7 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-const WATCH_KEY = 'batcomputer_night_watch';
-let nightWatch = localStorage.getItem(WATCH_KEY) === '1';
-if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
-
-function toggleNightWatch() {
-  nightWatch = !nightWatch;
-  if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
-  else document.documentElement.removeAttribute('data-watch');
-  try { localStorage.setItem(WATCH_KEY, nightWatch ? '1' : '0'); } catch (_) {}
-  caveAudio.tick();
-  toast(nightWatch ? 'Night Watch protocol active' : 'Standard Cave lighting restored');
-  render();
-}
+try { localStorage.removeItem('batcomputer_night_watch'); document.documentElement.removeAttribute('data-watch'); } catch (_) {}
 
 function playBootIntro(force = false) {
   try {
@@ -160,6 +177,12 @@ let habitWeekOffset = 0;
 let calMonthOffset = 0;
 let selectedCalDate = isoDate(new Date());
 let selectedReviewId = null;
+let selectedJournalId = null;
+let journalPromptIdx = 0;
+let journalRec = null;
+const journalUi = { search: '', category: 'all', mood: 'all', pinnedOnly: false, zen: false, showOneLiners: false };
+let bodyMode = 'map'; // 'map' | 'nutrition'
+let nutritionDate = isoDate(new Date());
 let groceryView = 'list'; // 'list' | 'aisles'
 let groceryFilter = 'all';
 let groceryCat = 'All';
@@ -712,7 +735,7 @@ async function startFreshData() {
   for (const r of state.reviews) await sync.send('DELETE', `/api/reviews/${r.id}`, undefined, state);
   for (const gr of state.groceries) await sync.send('DELETE', `/api/groceries/${gr.id}`, undefined, state);
   state.todos = []; state.habits = freshHabits; state.goals = freshGoals; state.reviews = []; state.groceries = [];
-  state.meta = { key: 'planner_meta', title: 'Batcomputer — 2027', totalFocusMinutes: 0, focusSessions: 0, dailyPacts: {}, disciplineLog: {}, contingencies: state.meta?.contingencies || [], codeRules: [] };
+  state.meta = { key: 'planner_meta', title: 'Oracle', totalFocusMinutes: 0, focusSessions: 0, dailyPacts: {}, disciplineLog: {}, contingencies: state.meta?.contingencies || [], codeRules: [] };
   for (const h of freshHabits) await sync.send('POST', '/api/habits', h, state);
   for (const g of freshGoals) await sync.send('POST', '/api/goals', g, state);
   await sync.send('PATCH', '/api/meta', { totalFocusMinutes: 0, focusSessions: 0, dailyPacts: {}, disciplineLog: {}, nonNegotiableId: '' }, state);
@@ -856,13 +879,15 @@ function renderHeader() {
   const theme = document.documentElement.getAttribute('data-theme') || 'dark';
   const openTodos = state.todos.filter((t) => !t.completed).length;
   const openGroc = state.groceries.filter((g) => !g.checked).length;
+  const jrnCount = Array.isArray(state.journal) ? state.journal.length : 0;
 
   const navItems = [
     { id: 'overview', num: '01', label: 'Command', short: 'Home', icon: ICONS.overview, count: `${st.overall}%` },
     { id: 'physique', num: '02', label: 'Body', short: 'Body', icon: ICONS.physique },
     { id: 'tasks', num: '03', label: 'Tasks', short: 'Tasks', icon: ICONS.today, count: openTodos || '' },
     { id: 'progress', num: '04', label: 'Progress', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
-    { id: 'groceries', num: '05', label: 'List', short: 'List', icon: ICONS.groceries, count: openGroc || '' }
+    { id: 'journal', num: '05', label: 'Journal', short: 'Journal', icon: ICONS.journal, count: jrnCount || '' },
+    { id: 'groceries', num: '06', label: 'List', short: 'List', icon: ICONS.groceries, count: openGroc || '' }
   ];
 
   const isActive = (id) => {
@@ -986,13 +1011,45 @@ function renderOverview() {
 
   const today = new Date();
   const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const hmCells = [];
-  for (let off = -83; off <= 0; off++) {
-    const dt = addDays(base, off);
-    const k = isoDate(dt);
-    const hits = state.habits.filter((h) => isHabitDone(h, k)).length;
-    hmCells.push({ k, label: formatShortDate(dt), hits, total: state.habits.length || 1, ratio: hits / Math.max(1, state.habits.length), isToday: off === 0 });
+  // Align 12-week heatmap to Mon–Sun columns ending on the current week
+  const curMon = getMonday(base);
+  const startMon = addDays(curMon, -11 * 7);
+  const hmWeeks = [];
+  let hmActiveDays = 0;
+  let hmTotalHits = 0;
+  let hmTotalPossible = 0;
+  const hmHabitCount = Math.max(1, state.habits.length);
+  for (let w = 0; w < 12; w++) {
+    const wStart = addDays(startMon, w * 7);
+    const prevWStart = w > 0 ? addDays(startMon, (w - 1) * 7) : null;
+    const monthLbl = (w === 0 || wStart.getMonth() !== prevWStart.getMonth())
+      ? wStart.toLocaleDateString('en-US', { month: 'short' })
+      : '';
+    const days = [];
+    for (let d = 0; d < 7; d++) {
+      const dt = addDays(wStart, d);
+      const k = isoDate(dt);
+      const isFuture = dt > base;
+      const hits = isFuture ? 0 : state.habits.filter((h) => isHabitDone(h, k)).length;
+      if (!isFuture) {
+        if (hits > 0) hmActiveDays += 1;
+        hmTotalHits += hits;
+        hmTotalPossible += hmHabitCount;
+      }
+      days.push({
+        k,
+        label: formatShortDate(dt),
+        hits,
+        total: hmHabitCount,
+        ratio: isFuture ? -1 : hits / hmHabitCount,
+        isFuture,
+        isToday: k === todayKey
+      });
+    }
+    hmWeeks.push({ monthLbl, days });
   }
+  const hmPct = hmTotalPossible ? Math.round((hmTotalHits / hmTotalPossible) * 100) : 0;
+  const prioOpen = (() => { try { return localStorage.getItem('batcomputer_weekly_prio_open') === '1'; } catch { return false; } })();
 
   return `
     <div class="space-y-3.5 fade-in">
@@ -1016,7 +1073,7 @@ function renderOverview() {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p class="mono text-[11px] text-[var(--text-sec)]">Gotham · ${esc(formatShortDate(new Date()))} · ${esc(vuln.verdict)}</p>
-          <h1 class="display text-2xl font-bold text-[var(--text)] tracking-[0.04em]">Command Center</h1>
+          <h1 class="display text-2xl font-bold text-[var(--text)] tracking-[0.04em] flex items-center gap-2.5">Command Center ${infoBtn('cmd-main')}</h1>
         </div>
         <div class="flex items-center gap-4 flex-wrap">
           <div class="score-ring-wrap" title="Daily overall score">${svgRing(st.overall, 52, 4.5, st.overall >= 75 ? 'var(--ok)' : 'var(--amber)')}</div>
@@ -1027,12 +1084,12 @@ function renderOverview() {
           </div>
           <button id="btn-briefing" class="btn-secondary px-2.5 py-1.5" title="Guided 90s Morning Briefing or Evening Debrief">${new Date().getHours() >= 19 ? 'Evening Debrief' : 'Morning Brief'}</button>
           <button id="btn-alerts" class="${state.meta?.remindersEnabled ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5" title="Toggle opt-in browser reminders">${state.meta?.remindersEnabled ? 'Alerts On' : 'Alerts'}</button>
-          <button id="btn-watch" class="${nightWatch ? 'btn-danger' : 'btn-secondary'} px-3 py-1.5" title="Toggle stealth red-light cave mode">${nightWatch ? 'Night Watch On' : 'Night Watch'}</button>
-          <button id="btn-audit" class="btn-danger px-3 py-1.5">Nightly Verdict</button>
+          <button id="btn-audit" class="btn-danger px-3 py-1.5" title="End-of-day audit: verifies today's completed habits & logs reasons">Nightly Verdict</button>
         </div>
       </div>
 
       <!-- Compact Discipline Chain Bar (labeled 14-day clickable strip, calm secondary Pact button) -->
+      ${infoBox('cmd-main')}
       <section class="panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-4 flex-wrap">
           <div class="whitespace-nowrap">
@@ -1066,8 +1123,10 @@ function renderOverview() {
         <div class="flex items-center gap-2.5">
           <span class="chip" style="color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${disc.todayStatus === 'kept' ? 'Today Kept' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'Open Today'}</span>
           <button id="btn-pact" class="btn-secondary px-3 py-1.5" style="${disc.pact ? '' : 'border-color:var(--amber-line);color:var(--amber);'}">${disc.pact ? 'Edit Pact' : 'Sign Pact'}</button>
+          ${infoBtn('cmd-discipline')}
         </div>
       </section>
+      ${infoBox('cmd-discipline')}
 
       <!-- CLEAR YOUR HEAD Brain-Dump Auto-Sorter w/ Live Preview (Feature #6) -->
       <div class="space-y-1.5">
@@ -1077,7 +1136,9 @@ function renderOverview() {
           <input id="clear-head-input" placeholder="e.g. gym 6pm 90m, buy eggs, idea: dark UI, ship API every weekday !high #app" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none py-1.5" autocomplete="off" />
           <button type="button" id="btn-voice-mic" class="btn-icon mic-btn shrink-0" title="Speak to Alfred (Voice Capture)" aria-label="Voice capture"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
           <button type="submit" class="btn-primary px-3.5 py-1.5 text-xs shrink-0">Sort →</button>
+          ${infoBtn('cmd-clearhead')}
         </form>
+        ${infoBox('cmd-clearhead')}
         <div id="sort-preview-row" class="sort-preview-row hidden"></div>
         ${lastSortSummary ? `<div class="mono text-[11px] text-[var(--ok)] px-1 flex items-center justify-between gap-2"><span>${esc(lastSortSummary)}</span><button type="button" id="btn-dismiss-sort" class="text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">×</button></div>` : ''}
       </div>
@@ -1086,7 +1147,7 @@ function renderOverview() {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <section class="lg:col-span-8 panel p-4 space-y-3 overflow-hidden">
           <div class="flex items-center justify-between gap-2">
-            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] text-[var(--text)]">Today’s Focus</h2>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] text-[var(--text)] flex items-center gap-2">Today’s Focus ${infoBtn('cmd-focus')}</h2>
             <div class="flex items-center gap-3">
               ${(() => {
                 const overdueN = state.todos.filter((t) => !t.completed && t.dueDate && t.dueDate < todayKey).length;
@@ -1095,6 +1156,7 @@ function renderOverview() {
               <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">All tasks${futureCount ? ` (+${futureCount} later)` : ''} →</button>
             </div>
           </div>
+          ${infoBox('cmd-focus')}
 
           ${nn ? `
             <div class="row-focus px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -1125,13 +1187,14 @@ function renderOverview() {
 
           <div class="pt-3 border-t border-[var(--line-soft)] space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)]">Today’s Habits (${st.habitPct}% last 7d)${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
+              <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">Today’s Habits (${st.habitPct}% last 7d) ${infoBtn('cmd-habits')}${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
               <div class="flex items-center gap-2 flex-wrap">
                 ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]">Save ${esc(r.habit.name)}</button>`).join('')}
                 <button id="btn-floor-mode" class="btn-util px-2 py-0.5 text-[10.5px] ${disc.floorMode ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
                 <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Weekly grid →</button>
               </div>
             </div>
+            ${infoBox('cmd-habits')}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               ${state.habits.map((h) => {
                 const val = Number((h.logs || {})[todayKey] || 0);
@@ -1166,22 +1229,10 @@ function renderOverview() {
           </div>
         </section>
 
-        <!-- Compact 4-col Bat Emblem Stage (no dead void, Quote visible above fold!) -->
-        <section class="lg:col-span-4 batcave-hero reticle-corners holo-box flex flex-col ${holoFullscreen ? 'fullscreen' : ''}">
-          <div class="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 relative z-10">
-            <div class="mode-bar">
-              ${[['emblem', 'Emblem'], ['city', 'Gotham'], ['data', 'Stats']].map(([m, l]) => `
-                <button data-holo-mode="${m}" class="btn-mode ${holo.mode === m ? 'active' : ''}">${l}</button>
-              `).join('')}
-            </div>
-            <div class="flex items-center gap-1">
-              <button id="holo-reset" class="btn-util px-2 py-1 text-[10.5px]">Reset</button>
-              <button id="holo-full" class="btn-util p-1.5" title="Fullscreen">${holoFullscreen ? ICONS.x : ICONS.expand}</button>
-            </div>
-          </div>
-
-          <div class="${holoFullscreen ? 'flex-1 h-full' : 'h-[210px]'} relative w-full">
-            <canvas id="holo-canvas" aria-label="Interactive 3D Bat emblem"></canvas>
+        <!-- Compact 4-col Bat Emblem Stage (controls hidden — right-click card for Emblem/Gotham/Stats/Reset/Fullscreen!) -->
+        <section id="holo-card" class="lg:col-span-4 batcave-hero reticle-corners holo-box flex flex-col ${holoFullscreen ? 'fullscreen' : ''}" title="Right-click for Emblem / Gotham / Stats / Reset / Fullscreen">
+          <div class="${holoFullscreen ? 'flex-1 h-full' : 'h-[262px]'} relative w-full">
+            <canvas id="holo-canvas" aria-label="Interactive 3D Bat emblem — right-click for controls"></canvas>
             ${holoFullscreen ? `<button id="holo-full-exit" class="btn-secondary absolute top-3 right-3 px-3 py-1.5 text-xs z-20">Exit</button>` : ''}
           </div>
 
@@ -1197,8 +1248,10 @@ function renderOverview() {
             <div class="flex items-center shrink-0">
               <button id="q-prev" class="btn-icon" aria-label="Previous quote">${ICONS.prev}</button>
               <button id="q-next" class="btn-icon" aria-label="Next quote">${ICONS.next}</button>
+              ${infoBtn('cmd-holo')}
             </div>
           </div>
+          <div class="px-3 pb-2.5">${infoBox('cmd-holo')}</div>
         </section>
       </div>
 
@@ -1228,7 +1281,7 @@ function renderOverview() {
               </div>
               <div class="flex-1 min-w-0 space-y-2">
                 <div class="flex items-baseline justify-between gap-2">
-                  <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Hydration</span>
+                  <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">Hydration ${infoBtn('cmd-vitals')}</span>
                   <span class="display text-lg font-bold text-[var(--text)]">${wVal}<span class="mono text-xs text-[var(--text-dim)]">/${wTgt}${esc(wHabit?.unit || 'L')}</span></span>
                 </div>
                 <div class="flex items-center gap-1.5">${wDots.map((on) => `<span class="water-dot ${on ? 'on' : ''}"></span>`).join('')}</div>
@@ -1236,6 +1289,7 @@ function renderOverview() {
                   <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${-(wHabit.step || 0.5)}"` : 'disabled'} class="btn-util px-2.5 py-1 text-xs mono">−</button>
                   <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${wHabit.step || 0.5}"` : 'disabled'} class="btn-habit-go px-3 py-1 text-xs mono flex-1">+${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')}</button>
                 </div>
+                ${infoBox('cmd-vitals')}
               </div>
             </section>
 
@@ -1259,7 +1313,10 @@ function renderOverview() {
             <section class="md:col-span-4 panel p-4 space-y-2.5">
               <div class="flex items-center justify-between gap-2">
                 <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">One Line a Day</span>
-                <span id="one-line-status" class="mono text-[9.5px] text-[var(--text-dim)]">${curLine ? 'Saved' : '5s log'}</span>
+                <div class="flex items-center gap-2">
+                  <span id="one-line-status" class="mono text-[9.5px] text-[var(--text-dim)]">${curLine ? 'Saved' : '5s log'}</span>
+                  <button type="button" data-tab="journal" class="mono text-[10px] text-[var(--amber)] hover:underline cursor-pointer">Journal →</button>
+                </div>
               </div>
               <input id="one-line-input" value="${esc(curLine)}" maxlength="300" placeholder="One honest sentence about today..." class="field w-full px-3 py-1.5 text-xs" />
               <div class="flex items-center gap-1 flex-wrap">
@@ -1273,90 +1330,87 @@ function renderOverview() {
       })()}
 
       <!-- Bottom Row: 2027 Goals + Clickable 12-Week Consistency Heatmap -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <section class="lg:col-span-5 panel p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">2027 Goals</h2>
             <button data-tab="goals" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Open →</button>
           </div>
-          <div class="space-y-2.5">
+          <div class="space-y-3">
             ${state.goals.slice(0, 3).map((g) => {
               const pct = Math.min(100, Math.round((Number(g.current || 0) / Math.max(1, Number(g.target || 1))) * 100));
-              return `<div class="space-y-1">
-                <div class="flex justify-between text-xs">
-                  <span class="font-medium text-[var(--text)]">${esc(g.title)}</span>
-                  <span class="mono text-[var(--amber)]">${g.current}/${g.target} ${esc(g.unit || '')} · ${pct}%</span>
+              return `<div class="space-y-1.5">
+                <div class="flex justify-between gap-2 text-xs">
+                  <span class="font-medium text-[var(--text)] truncate">${esc(g.title)}</span>
+                  <span class="mono text-[var(--amber)] shrink-0">${g.current}/${g.target} ${esc(g.unit || '')} · ${pct}%</span>
                 </div>
                 <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? 'var(--ok)' : 'var(--amber)'};"></div></div>
               </div>`;
             }).join('')}
           </div>
           ${latestRev?.topThree?.length ? `
-            <div class="pt-2.5 border-t border-[var(--line-soft)] space-y-1">
-              <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Weekly Priorities</p>
-              ${latestRev.topThree.slice(0, 3).map((item, i) => `
-                <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="panel-inset w-full px-2 py-1.5 flex items-start gap-2 text-left cursor-pointer">
-                  <span class="check mt-0.5 ${item.done ? 'on' : ''}">${item.done ? ICONS.check : ''}</span>
-                  <span class="text-xs flex-1 leading-snug ${item.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text)]'}">${i + 1}. ${esc(item.text)}</span>
-                </button>
-              `).join('')}
+            <div class="pt-2 border-t border-[var(--line-soft)]">
+              <button type="button" data-toggle-weekly-prio aria-expanded="${prioOpen}" title="${prioOpen ? 'Hide weekly priorities' : 'Show weekly priorities'}" class="w-full flex items-center justify-end py-0.5 text-[var(--text-dim)] hover:text-[var(--amber)] transition cursor-pointer">
+                <svg viewBox="0 0 24 24" class="w-4 h-4 transition-transform duration-200" style="transform:rotate(${prioOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <div id="weekly-prio-list" class="${prioOpen ? '' : 'hidden'} space-y-1.5 pt-2">
+                ${latestRev.topThree.slice(0, 3).map((item, i) => `
+                  <button data-ov-top3="${latestRev.id}" data-item-id="${item.id}" class="panel-inset w-full px-2.5 py-1.5 flex items-start gap-2 text-left cursor-pointer">
+                    <span class="check mt-0.5 ${item.done ? 'on' : ''}">${item.done ? ICONS.check : ''}</span>
+                    <span class="text-xs flex-1 leading-snug ${item.done ? 'line-through text-[var(--text-dim)]' : 'text-[var(--text)]'}">${i + 1}. ${esc(item.text)}</span>
+                  </button>
+                `).join('')}
+              </div>
             </div>
           ` : ''}
         </section>
 
-        <section class="lg:col-span-7 panel p-4 space-y-3">
+        <section id="consistency-card" class="lg:col-span-7 panel p-4 space-y-3" title="Right-click for Export / Import / Start Fresh">
           <div class="flex items-center justify-between flex-wrap gap-2">
-            <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">12-Week Consistency</h2>
+            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] flex items-center gap-2">12-Week Consistency ${infoBtn('cmd-consistency')}</h2>
             <div class="flex items-center gap-3">
               <button data-goto-year="1" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Full 365-Day Year →</button>
-              <div class="flex items-center gap-1.5 mono text-[10px] text-[var(--text-dim)]">
+              <div class="flex items-center gap-1 mono text-[10px] text-[var(--text-dim)]">
                 <span>Less</span>
                 <span class="w-2.5 h-2.5 rounded-[3px] bg-[var(--card-soft)] border border-[var(--line)]"></span>
-                <span class="w-2.5 h-2.5 rounded-[3px]" style="background:rgba(244,196,48,0.38)"></span>
+                <span class="w-2.5 h-2.5 rounded-[3px]" style="background:rgba(244,196,48,0.34)"></span>
+                <span class="w-2.5 h-2.5 rounded-[3px]" style="background:rgba(244,196,48,0.68)"></span>
                 <span class="w-2.5 h-2.5 rounded-[3px]" style="background:var(--amber)"></span>
                 <span>More</span>
               </div>
             </div>
           </div>
-          <div class="overflow-x-auto scroll-thin pb-1">
-            <div class="grid grid-flow-col grid-rows-7 gap-1.5 w-full">
-              ${hmCells.map((c) => {
-                const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.30)' : c.ratio < 1 ? 'rgba(244,196,48,0.62)' : 'var(--amber)';
-                return `<button type="button" data-open-day="${c.k}" class="hm-cell aspect-square w-full min-w-[16px] border ${c.isToday ? 'border-[var(--crimson)]' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
-              }).join('')}
+
+          <div class="space-y-1.5">
+            <!-- Month Labels Row -->
+            <div class="grid items-end gap-1.5" style="grid-template-columns:18px repeat(12,minmax(0,1fr));">
+              <span></span>
+              ${hmWeeks.map((wk) => `<span class="mono text-[9.5px] uppercase tracking-wide text-[var(--text-dim)] leading-none truncate">${wk.monthLbl}</span>`).join('')}
+            </div>
+
+            <!-- 7 Weekday Rows × 12 Full-Width Balanced Columns -->
+            <div class="grid gap-1.5" style="grid-template-columns:18px repeat(12,minmax(0,1fr));">
+              ${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((wd, rowIdx) => `
+                <span class="mono text-[9.5px] text-[var(--text-dim)] flex items-center justify-center leading-none">${rowIdx % 2 === 0 ? wd : ''}</span>
+                ${hmWeeks.map((wk) => {
+                  const c = wk.days[rowIdx];
+                  if (c.isFuture) {
+                    return `<span class="block w-full h-[18px] rounded-[4px] border border-dashed border-[var(--line-soft)] opacity-30" aria-hidden="true"></span>`;
+                  }
+                  const bg = c.ratio === 0 ? 'var(--card-soft)' : c.ratio < 0.5 ? 'rgba(244,196,48,0.30)' : c.ratio < 1 ? 'rgba(244,196,48,0.64)' : 'var(--amber)';
+                  return `<button type="button" data-open-day="${c.k}" class="hm-cell block w-full h-[18px] rounded-[4px] border ${c.isToday ? 'border-[var(--crimson)] ring-1 ring-[var(--crimson)]/60' : 'border-[var(--line-soft)]'}" style="background:${bg};" data-tip="${esc(`${c.label}: ${c.hits}/${c.total} habits (click to edit)`)}"></button>`;
+                }).join('')}
+              `).join('')}
             </div>
           </div>
-          <div class="pt-3 border-t border-[var(--line-soft)] flex items-center justify-between flex-wrap gap-2">
-            <button id="btn-fresh" class="mono text-[11px] text-[var(--text-dim)] hover:text-[var(--crimson)] cursor-pointer">Start Fresh (clear demo data)</button>
-            <div class="flex gap-2">
-              <button id="btn-export" class="btn-secondary px-3 py-1.5 text-xs">${ICONS.download} Export</button>
-              <button id="btn-import" class="btn-secondary px-3 py-1.5 text-xs">${ICONS.upload} Import</button>
-            </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5 mono text-[10px] text-[var(--text-dim)]">
+            <span><span class="text-[var(--amber)] font-semibold">${hmActiveDays}</span> active days · <span class="text-[var(--text)]">${hmPct}%</span> completion</span>
+            <span>Click any tile · Right-click for Export / Import / Reset</span>
           </div>
+          ${infoBox('cmd-consistency')}
         </section>
       </div>
-
-      <!-- IF -> THEN Reflex Rules -->
-      <section class="panel p-4 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h2 class="display text-sm font-bold uppercase tracking-[0.06em] text-[var(--text)]">If → Then Reflex Rules</h2>
-            <p class="mono text-[10.5px] text-[var(--text-dim)]">Pre-decided responses when motivation drops.</p>
-          </div>
-          <button id="btn-add-reflex" class="btn-secondary px-3 py-1.5 text-xs">+ Add Rule</button>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          ${rules.map((c) => `
-            <div class="panel-interactive p-3 flex items-start justify-between gap-2">
-              <div class="space-y-1 text-xs leading-snug">
-                <p class="text-[var(--text-dim)]"><span class="mono text-[var(--crimson)] font-semibold">IF</span> ${esc(c.trigger)}</p>
-                <p class="text-[var(--text)]"><span class="mono text-[var(--amber)] font-semibold">THEN</span> ${esc(c.response)}</p>
-              </div>
-              <button data-del-reflex="${c.id}" class="btn-icon btn-icon-danger shrink-0" title="Remove rule">${ICONS.x}</button>
-            </div>
-          `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">No reflex rules yet.</p>`}
-        </div>
-      </section>
     </div>
   `;
 }
@@ -1467,7 +1521,7 @@ function renderToday() {
             <button data-todo-view="board" class="px-2.5 py-1 rounded-md text-xs cursor-pointer ${todoView === 'board' ? 'bg-[var(--surface)] text-[var(--text)] font-medium' : 'text-[var(--text-muted)]'}">Board</button>
           </div>
           ${doneCount > 0 ? `<button id="btn-clear-done" class="btn-secondary px-3 py-1.5 text-xs">Clear done</button>` : ''}
-          <button id="btn-new-todo" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} New task</button>
+          <button id="btn-new-todo" class="btn-secondary px-3 py-1.5 text-xs" title="Open full task form with subtasks, due time, goal link & energy">Detailed Form</button>
         </div>
       </div>
 
@@ -1802,7 +1856,7 @@ function renderGoals() {
                     <input name="distance" type="number" step="0.1" min="0.1" required placeholder="km" class="field px-2 py-1.5 text-xs col-span-3" />
                     <input name="durationMin" type="number" min="0" placeholder="min" class="field px-2 py-1.5 text-xs col-span-3" />
                     <input name="note" placeholder="Note" class="field px-2 py-1.5 text-xs col-span-4" />
-                    <button type="submit" class="btn-primary text-xs col-span-2">+</button>
+                    <button type="submit" class="btn-primary px-2 py-1.5 text-xs col-span-2" aria-label="Log run">Log</button>
                   </form>
                 </div>
                 <div class="lg:col-span-7 space-y-1.5 max-h-[190px] overflow-y-auto scroll-thin pr-1">
@@ -1829,7 +1883,7 @@ function renderGoals() {
                   <input name="title" required placeholder="Book title" class="field px-3 py-1.5 text-xs sm:col-span-5" />
                   <input name="author" placeholder="Author" class="field px-3 py-1.5 text-xs sm:col-span-4" />
                   <select name="status" class="field px-2.5 py-1.5 text-xs sm:col-span-2"><option value="queued">Queued</option><option value="reading">Reading</option><option value="finished">Finished</option></select>
-                  <button type="submit" class="btn-primary px-3 py-1.5 text-xs sm:col-span-1">+</button>
+                  <button type="submit" class="btn-primary px-2 py-1.5 text-xs sm:col-span-1" aria-label="Add book">Add</button>
                 </form>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   ${books.map((b) => `
@@ -2030,7 +2084,7 @@ function renderGroceries() {
     <section class="panel p-5 space-y-4 fade-in">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-semibold">Groceries</h2>
+          <h2 class="text-base font-semibold flex items-center gap-2">Groceries ${infoBtn('groceries')}</h2>
           <p class="text-xs text-[var(--text-muted)]"><span class="mono">${done}/${total}</span> in cart</p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
@@ -2042,6 +2096,7 @@ function renderGroceries() {
           ${done > 0 ? `<button id="btn-clear-groc" class="btn-secondary px-2.5 py-1.5 text-xs">Clear (${done})</button>` : ''}
         </div>
       </div>
+      ${infoBox('groceries')}
 
       <form id="quick-groc" class="grid grid-cols-1 sm:grid-cols-12 gap-2">
         <input id="qg-name" required placeholder="Add item..." class="field px-3 py-2 text-sm sm:col-span-6" />
@@ -2091,7 +2146,8 @@ function loadFocusState() {
   try {
     const s = JSON.parse(localStorage.getItem(FOCUS_STORE_KEY) || 'null');
     if (!s) return;
-    focus.open = !!s.open; focus.minimized = !!s.minimized;
+    // Never auto-open the floating focus panel on reload — only open when user clicks Timer
+    focus.open = false; focus.minimized = false;
     focus.mode = FOCUS_MODES[s.mode] ? s.mode : 'focus25';
     focus.durationSec = Number(s.durationSec) || FOCUS_MODES[focus.mode].mins * 60;
     focus.todoId = s.todoId || null;
@@ -2103,28 +2159,78 @@ function loadFocusState() {
     } else {
       focus.remainingSec = Math.max(0, Number(s.remainingSec) || focus.durationSec);
       focus.running = false;
+      saveFocusState();
     }
   } catch (_) {}
 }
+function closeCtxMenu() {
+  document.getElementById('bc-ctx-menu')?.remove();
+  window.removeEventListener('keydown', onCtxEsc);
+  document.removeEventListener('mousedown', onCtxOut);
+}
+function onCtxEsc(e) { if (e.key === 'Escape') closeCtxMenu(); }
+function onCtxOut(e) {
+  const m = document.getElementById('bc-ctx-menu');
+  if (m && !m.contains(e.target)) closeCtxMenu();
+}
+function openContextMenu(x, y, items) {
+  closeCtxMenu();
+  const el = document.createElement('div');
+  el.id = 'bc-ctx-menu';
+  el.className = 'ctx-menu fade-in';
+  el.innerHTML = items.map((it, i) => it.sep
+    ? `<div class="ctx-sep"></div>`
+    : `<button type="button" data-ctx-idx="${i}" class="ctx-item ${it.active ? 'active' : ''} ${it.danger ? 'danger' : ''}"><span>${esc(it.label)}</span>${it.active ? '<span>●</span>' : ''}</button>`
+  ).join('');
+  document.body.appendChild(el);
+  const r = el.getBoundingClientRect();
+  el.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, x))}px`;
+  el.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, y))}px`;
+  el.querySelectorAll('[data-ctx-idx]').forEach((btn) => {
+    btn.onclick = () => {
+      const fn = items[Number(btn.dataset.ctxIdx)]?.action;
+      closeCtxMenu();
+      if (fn) fn();
+    };
+  });
+  window.addEventListener('keydown', onCtxEsc);
+  setTimeout(() => document.addEventListener('mousedown', onCtxOut), 0);
+}
+
 function stopFocus() {
   if (focus.timer) { clearInterval(focus.timer); focus.timer = null; }
   focus.endAt = 0;
-  document.title = 'Batcomputer — 2027';
+  document.title = 'Oracle';
+  document.body.classList.remove('is-focusing');
   saveFocusState();
 }
 function startFocus(todoId = null, resuming = false) {
-  focus.open = true; focus.minimized = false;
+  if (!resuming) { focus.open = true; focus.minimized = false; }
   if (todoId !== null) focus.todoId = todoId;
   if (!focus.running) {
     focus.running = true;
+    document.body.classList.add('is-focusing');
     focus.endAt = resuming && focus.endAt > Date.now() ? focus.endAt : Date.now() + focus.remainingSec * 1000;
     saveFocusState();
     focus.timer = setInterval(async () => {
       const left = Math.max(0, Math.ceil((focus.endAt - Date.now()) / 1000));
       focus.remainingSec = left;
       if (left > 0) {
-        document.title = `${formatTimer(left)} · Batcomputer`;
-        renderFocus();
+        const formatted = formatTimer(left);
+        document.title = `${formatted} · Oracle`;
+        // In-place update (zero blinking — never rebuilds innerHTML/fade-in every second!)
+        const txtEl = document.querySelector('#focus-root .ring-text, #focus-root text');
+        if (txtEl) txtEl.textContent = formatted;
+        const arc = document.querySelector('#focus-root circle:nth-of-type(2)');
+        if (arc) {
+          const dash = Number(arc.getAttribute('stroke-dasharray') || 0);
+          if (dash > 0) {
+            const pctNow = (focus.durationSec - left) / Math.max(1, focus.durationSec);
+            arc.setAttribute('stroke-dashoffset', String(dash * (1 - pctNow)));
+          }
+        }
+        const railTimer = document.querySelector('#btn-focus .rail-label');
+        if (railTimer) railTimer.textContent = formatted;
       } else {
         stopFocus(); focus.running = false;
         caveAudio.focusComplete();
@@ -2152,17 +2258,13 @@ function startFocus(todoId = null, resuming = false) {
 }
 function renderFocus() {
   const root = document.getElementById('focus-root');
+  document.body.classList.toggle('is-focusing', focus.running);
   if (!focus.open) { root.innerHTML = ''; return; }
   const fm = FOCUS_MODES[focus.mode];
   const pct = Math.round(((focus.durationSec - focus.remainingSec) / Math.max(1, focus.durationSec)) * 100);
   const pinned = focus.todoId ? state.todos.find((t) => t.id === focus.todoId) : null;
-  if (focus.minimized) {
-    root.innerHTML = `<button id="f-expand" class="fixed bottom-4 left-4 z-40 panel px-3.5 py-2 flex items-center gap-2 text-xs mono cursor-pointer" style="box-shadow:var(--shadow-md);"><span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>${formatTimer(focus.remainingSec)}</button>`;
-    document.getElementById('f-expand').onclick = () => { focus.minimized = false; renderFocus(); };
-    return;
-  }
   root.innerHTML = `
-    <div class="fixed bottom-4 left-4 z-40 w-[290px] panel p-4 space-y-3 fade-in" style="box-shadow:var(--shadow-md);">
+    <div class="fixed bottom-4 left-4 z-50 w-[290px] panel p-4 space-y-3" style="box-shadow:var(--shadow-md);">
       <div class="flex items-center justify-between">
         <span class="text-xs font-semibold">Focus timer</span>
         <div class="flex gap-1"><button id="f-cockpit" class="btn-util px-2 py-0.5 text-[10px]" title="Full-Screen Mission Cockpit">Cockpit</button><button id="f-min" class="btn-icon px-2 py-0.5 text-xs">_</button><button id="f-close" class="btn-icon p-1">${ICONS.x}</button></div>
@@ -2189,8 +2291,8 @@ function renderFocus() {
       onClose: () => renderFocus()
     });
   };
-  document.getElementById('f-min').onclick = () => { focus.minimized = true; renderFocus(); };
-  document.getElementById('f-close').onclick = () => { stopFocus(); focus.running = false; focus.open = false; renderFocus(); };
+  document.getElementById('f-min').onclick = () => { focus.open = false; focus.minimized = false; saveFocusState(); renderFocus(); };
+  document.getElementById('f-close').onclick = () => { stopFocus(); focus.running = false; focus.open = false; focus.minimized = false; saveFocusState(); renderFocus(); };
   document.getElementById('f-reset').onclick = () => { stopFocus(); focus.running = false; focus.remainingSec = focus.durationSec; renderFocus(); };
   document.getElementById('f-toggle').onclick = () => { if (focus.running) { stopFocus(); focus.running = false; renderFocus(); } else startFocus(); };
   document.querySelectorAll('[data-f-mode]').forEach((b) => {
@@ -2333,8 +2435,12 @@ function computeLiveBioMetrics() {
   const recovery = clamp01(weekRatio(sleep) * 0.58 + weekRatio(water) * 0.42);
   const st = computeStats();
 
+  const muscleInfo = computeMuscleLevels(state.meta?.workouts || [], todayKey);
   return {
     strength, cardio, mind, recovery, overall: st.overall,
+    muscles: muscleInfo.levels,
+    muscleCountsToday: muscleInfo.countsToday,
+    muscleCounts7d: muscleInfo.counts7d,
     gym, read, water, sleep, runGoal, bookGoal,
     gymDays: gymHits,
     gymStreakDays: gym ? streaks(gym).current : 0,
@@ -2435,13 +2541,41 @@ function renderPhysiqueDossier(live) {
   ];
 
   return `
+    <section class="panel p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Per-Muscle Growth (7d)</p>
+          <h3 class="display text-sm font-bold uppercase text-[var(--text)] flex items-center gap-2">Train a Muscle → Watch It Light Up ${infoBtn('body-muscles')}</h3>
+        </div>
+        <span class="mono text-xs text-[var(--amber)] font-semibold">${live.overall}% overall</span>
+      </div>
+      ${infoBox('body-muscles')}
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        ${[['chest', 'Chest'], ['back', 'Back'], ['shoulders', 'Shoulders'], ['arms', 'Arms'], ['core', 'Core'], ['legs', 'Legs']].map(([k, lbl]) => {
+          const pct = live.muscles?.[k] || 0;
+          const todayN = live.muscleCountsToday?.[k] || 0;
+          const wkN = live.muscleCounts7d?.[k] || 0;
+          return `<div class="panel-inset p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-semibold text-[var(--text)]">${lbl}</span>
+              <span class="mono text-[10.5px] font-bold text-[var(--amber)]">${pct}%</span>
+            </div>
+            <div class="bar-track h-1.5"><div class="bar-fill" style="width:${pct}%;background:var(--amber);"></div></div>
+            <div class="flex items-center justify-between gap-1">
+              <span class="mono text-[9.5px] text-[var(--text-dim)]">${todayN > 0 ? `${todayN}× today` : `${wkN}× / 7d`}</span>
+              <button type="button" data-quick-muscle="${k}" class="btn-habit-go px-2 py-0.5 text-[10px]">+1 ${lbl}</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </section>
+
     <section class="panel p-4 space-y-2.5">
       <div class="flex items-center justify-between">
         <div>
           <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Live Progress</p>
           <h3 class="display text-sm font-bold uppercase text-[var(--text)]">Body Systems</h3>
         </div>
-        <span class="mono text-xs text-[var(--amber)] font-semibold">${live.overall}% overall</span>
       </div>
       <div class="space-y-0.5">
         ${rows.map((r) => `
@@ -2488,23 +2622,49 @@ function renderPhysiqueDossier(live) {
 
 function renderPhysique() {
   const live = computeLiveBioMetrics();
+  const todayKey = isoDate(new Date());
+  const nutToday = computeDayNutrition(state.meta?.nutrition, todayKey);
+  const subBar = `
+    <div class="subtab-bar shrink-0" role="tablist">
+      <button type="button" data-body-mode="map" class="subtab-btn ${bodyMode === 'map' ? 'active' : ''}">Body & Workouts</button>
+      <button type="button" data-body-mode="nutrition" class="subtab-btn ${bodyMode === 'nutrition' ? 'active' : ''}">Food & Calories${nutToday.calories > 0 ? ` · ${nutToday.calories.toLocaleString()}` : ''}</button>
+    </div>
+  `;
+
+  if (bodyMode === 'nutrition') {
+    return `
+      <div class="space-y-4 fade-in">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p class="mono text-[11px] text-[var(--text-dim)]">Daily calories, macros, meal log & quick-add favorites</p>
+            <h1 class="display text-2xl font-bold text-[var(--text)] mt-0.5">Food & Calories</h1>
+          </div>
+          ${subBar}
+        </div>
+        ${renderNutritionView({ state, dateKey: nutritionDate, todayKey, esc, ICONS, svgRing })}
+      </div>
+    `;
+  }
+
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p class="mono text-[11px] text-[var(--text-dim)]">Click any muscle group or callout to inspect progress and log work</p>
-          <h1 class="display text-2xl font-bold text-[var(--text)] mt-0.5">Body & Mind Progress</h1>
+          <h1 class="display text-2xl font-bold text-[var(--text)] mt-0.5 flex items-center gap-2.5">Body & Mind Progress ${infoBtn('body-main')}</h1>
+          ${infoBox('body-main')}
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <div class="mode-bar">
+          ${subBar}
+          <div class="mode-bar" title="Switch body camera angle">
             ${[['front', 'Front'], ['back', 'Back']].map(([v, l]) => `
-              <button data-anat-view="${v}" class="btn-mode ${anatomyView === v ? 'active' : ''}">${l}</button>
+              <button data-anat-view="${v}" class="btn-mode ${anatomyView === v ? 'active' : ''}" title="${v === 'front' ? 'Front view: chest, abs, quads' : 'Back view: traps, lats, lower back'}">${l}</button>
             `).join('')}
           </div>
           <div class="h-5 w-px bg-[var(--line)] hidden sm:block"></div>
-          <div class="mode-bar">
+          <div class="mode-bar" title="Filter body diagram overlay">
             ${[['all', 'All'], ['muscle', 'Muscle'], ['neural', 'Mind'], ['cardio', 'Cardio']].map(([m, l]) => `
-              <button data-anat-layer="${m}" class="btn-mode ${anatomyLayer === m ? 'active' : ''}">${l}</button>
+              <button data-anat-layer="${m}" class="btn-mode ${anatomyLayer === m ? 'active' : ''}" title="Show ${l} overlay on body">${l}</button>
             `).join('')}
           </div>
         </div>
@@ -2847,10 +3007,11 @@ function renderSchedule() {
 
 // Unified Tasks Hub — List & Board | Drag-Drop Schedule | Calendar | Victory Archive!
 function renderTasksHub() {
+  const infoKey = `tasks-${tasksMode === 'tasks' ? 'list' : tasksMode}`;
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <h1 class="display text-2xl font-bold text-[var(--text)]">Tasks</h1>
+        <h1 class="display text-2xl font-bold text-[var(--text)] flex items-center gap-2.5">Tasks ${infoBtn(infoKey)}</h1>
         <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
           <button data-tasks-mode="tasks" class="subtab-btn ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
           <button data-tasks-mode="schedule" class="subtab-btn ${tasksMode === 'schedule' ? 'active' : ''}">Schedule</button>
@@ -2858,6 +3019,7 @@ function renderTasksHub() {
           <button data-tasks-mode="archive" class="subtab-btn ${tasksMode === 'archive' ? 'active' : ''}">Archive</button>
         </div>
       </div>
+      ${infoBox(infoKey)}
       ${tasksMode === 'calendar' ? renderCalendar()
         : tasksMode === 'schedule' ? renderSchedule()
         : tasksMode === 'archive' ? renderArchiveView(state, esc, ICONS)
@@ -2881,7 +3043,10 @@ function renderNotes() {
       <section class="lg:col-span-4 panel p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">Notes Vault</h2>
-          <button id="btn-new-note" class="btn-primary px-2.5 py-1 text-xs flex items-center gap-1">${ICONS.plus} Note</button>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-tab="journal" class="btn-secondary px-2 py-1 text-[11px]">Journal →</button>
+            <button id="btn-new-note" class="btn-primary px-2.5 py-1 text-xs flex items-center gap-1">${ICONS.plus} Note</button>
+          </div>
         </div>
         <input id="note-search" type="search" value="${esc(noteSearch)}" placeholder="Search notes..." class="field w-full px-3 py-1.5 text-xs" />
         <div class="flex gap-1 flex-nowrap overflow-x-auto scroll-thin">
@@ -3161,10 +3326,11 @@ function renderYearHeatmap() {
 
 // Unified Progress Hub — Habits | Goals | Review | Notes | Insights | Year | Finance!
 function renderProgressHub() {
+  const pInfoKey = `prog-${progressMode}`;
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <h1 class="display text-2xl font-bold text-[var(--text)]">Progress</h1>
+        <h1 class="display text-2xl font-bold text-[var(--text)] flex items-center gap-2.5">Progress ${infoBtn(pInfoKey)}</h1>
         <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
           <button data-progress-mode="habits" class="subtab-btn ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
           <button data-progress-mode="goals" class="subtab-btn ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
@@ -3178,6 +3344,7 @@ function renderProgressHub() {
           <button data-progress-mode="protocols" class="subtab-btn ${progressMode === 'protocols' ? 'active' : ''}">Protocols</button>
         </div>
       </div>
+      ${infoBox(pInfoKey)}
       ${progressMode === 'goals' ? renderGoals()
         : progressMode === 'review' ? renderReview()
         : progressMode === 'notes' ? renderNotes()
@@ -3310,7 +3477,8 @@ function renderTraining() {
 function getCommands() {
   return [
     { group: 'Go', label: 'Command Center', action: () => { activeTab = 'overview'; render(); } },
-    { group: 'Go', label: 'Body & Mind Progress', action: () => { activeTab = 'physique'; render(); } },
+    { group: 'Go', label: 'Body & Mind Progress', action: () => { activeTab = 'physique'; bodyMode = 'map'; render(); } },
+    { group: 'Go', label: 'Food & Calories (Nutrition Log)', action: () => { activeTab = 'physique'; bodyMode = 'nutrition'; render(); } },
     { group: 'Go', label: 'Tasks (List & Board)', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); } },
     { group: 'Go', label: 'Daily & Week Schedule (Drag & Drop)', action: () => { activeTab = 'tasks'; tasksMode = 'schedule'; render(); } },
     { group: 'Go', label: 'Calendar', action: () => { activeTab = 'tasks'; tasksMode = 'calendar'; render(); } },
@@ -3319,6 +3487,8 @@ function getCommands() {
     { group: 'Go', label: 'Goals Radial Mind-Map', action: () => { activeTab = 'progress'; progressMode = 'goals'; goalsView = 'map'; render(); } },
     { group: 'Go', label: 'Weekly Review', action: () => { activeTab = 'progress'; progressMode = 'review'; render(); } },
     { group: 'Go', label: 'Quick Notes & Journal Vault', action: () => { activeTab = 'progress'; progressMode = 'notes'; render(); } },
+    { group: 'Go', label: 'Journal — Write Everything (6 / g+j)', action: () => { activeTab = 'journal'; render(); } },
+    { group: 'Action', label: 'New Journal Entry', action: () => { activeTab = 'journal'; createJournalEntry(); } },
     { group: 'Go', label: 'Weekly Insights & Goal Pace', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); } },
     { group: 'Go', label: '2027 365-Day Year Heatmap', action: () => { activeTab = 'progress'; progressMode = 'year'; render(); } },
     { group: 'Go', label: 'Shopping List', action: () => { activeTab = 'groceries'; render(); } },
@@ -3335,10 +3505,11 @@ function getCommands() {
     { group: 'Action', label: '2027 Annual Case File (PDF)', action: () => openCaseFileModal({ state, disc: computeDiscipline(), esc }) },
     { group: 'Action', label: 'Backup Time Machine (30-Day Snapshots)', action: () => openBackupsModal() },
     { group: 'Action', label: 'Phone Quick-Add API Setup', action: () => openQuickAddInfoModal() },
+    { group: 'Action', label: 'Show All Module Info Tabs', action: () => { setAllInfoOpen(true); render(); toast('All info tabs opened'); } },
+    { group: 'Action', label: 'Hide All Module Info Tabs', action: () => { setAllInfoOpen(false); render(); toast('All info tabs hidden'); } },
     { group: 'Action', label: 'Toggle Browser Reminders (Alerts)', action: () => toggleReminders() },
     { group: 'Action', label: 'Print Daily Plan', action: () => { activeTab = 'progress'; progressMode = 'insights'; render(); setTimeout(() => window.print(), 120); } },
     { group: 'Action', label: 'View Daily Login Log (Check-In History)', action: () => openLoginLogModal() },
-    { group: 'Action', label: 'Toggle Night Watch (Red-Light Stealth Mode)', action: () => toggleNightWatch() },
     { group: 'Action', label: 'Replay Batcomputer Boot Intro', action: () => playBootIntro(true) },
     { group: 'Action', label: 'Nightly Review', action: () => openNightlyAuditModal() },
     { group: 'Action', label: 'New task', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); openTodoModal(); } },
@@ -3432,7 +3603,7 @@ window.addEventListener('keydown', (e) => {
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); performUndo(); }
   else if (e.key === 'Escape' && holoFullscreen) { holoFullscreen = false; render(); }
   else if (!typing && !cmdOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const map = { '1': 'overview', '2': 'physique', '3': 'tasks', '4': 'progress', '5': 'groceries' };
+    const map = { '1': 'overview', '2': 'physique', '3': 'tasks', '4': 'progress', '5': 'journal', '6': 'groceries' };
     if (map[e.key]) { activeTab = map[e.key]; render(); }
   }
 });
@@ -3494,7 +3665,7 @@ document.getElementById('import-input').onchange = async (e) => {
       const res = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed) });
       if (!res.ok) throw new Error('Server rejected import');
     }
-    state = { meta: parsed.meta || state.meta, todos: parsed.todos, habits: parsed.habits, goals: parsed.goals, reviews: parsed.reviews || [], groceries: parsed.groceries || [] };
+    state = { meta: parsed.meta || state.meta, todos: parsed.todos, habits: parsed.habits, goals: parsed.goals, reviews: parsed.reviews || [], groceries: parsed.groceries || [], journal: Array.isArray(parsed.journal) ? parsed.journal : [] };
     sync.saveLocal(state); render(); toast('Backup restored', { tone: 'ok' });
   } catch (_) { toast('Invalid JSON backup', { tone: 'urgent' }); }
   e.target.value = '';
@@ -3759,6 +3930,17 @@ function render() {
     physique: renderPhysique,
     tasks: renderTasksHub,
     progress: renderProgressHub,
+    journal: () => renderJournalView({
+      entries: Array.isArray(state.journal) ? state.journal : [],
+      dailyJournal: state.meta?.dailyJournal || {},
+      todayKey: isoDate(new Date()),
+      selectedId: selectedJournalId,
+      ui: journalUi,
+      esc,
+      ICONS,
+      infoBtn,
+      infoBox
+    }),
     groceries: renderGroceries,
     training: renderTraining
   };
@@ -3954,17 +4136,11 @@ async function triggerProtocolWithConfirm(protocol) {
     'Activate Protocol'
   );
   if (!ok) return;
-  const wasNight = nightWatch;
   const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
   const res = applyProtocolToState(protocol, state, todayKey, nowMin);
-  lastProtocolBackup = { ...res, wasNight, protocolName: protocol.name };
+  lastProtocolBackup = { ...res, protocolName: protocol.name };
 
   const a = protocol.actions || {};
-  if (a.nightWatch && !nightWatch) {
-    nightWatch = true;
-    document.documentElement.setAttribute('data-watch', 'night');
-    try { localStorage.setItem(WATCH_KEY, '1'); } catch {}
-  }
   if (a.stopFocus && focus.running) {
     stopFocus(); focus.running = false; renderFocus();
   }
@@ -4007,12 +4183,6 @@ async function revertLastProtocol() {
   state.meta.freezeDates = b.metaSnap.freezeDates;
   state.meta.moodLog = b.metaSnap.moodLog;
   state.meta.timeBlocks = b.metaSnap.timeBlocks;
-  if (nightWatch !== b.wasNight) {
-    nightWatch = b.wasNight;
-    if (nightWatch) document.documentElement.setAttribute('data-watch', 'night');
-    else document.documentElement.removeAttribute('data-watch');
-    try { localStorage.setItem(WATCH_KEY, nightWatch ? '1' : '0'); } catch {}
-  }
   await sync.send('PATCH', '/api/meta', {
     floorModeDate: state.meta.floorModeDate,
     freezeDates: state.meta.freezeDates,
@@ -4033,8 +4203,8 @@ function bindEvents() {
   document.getElementById('btn-sos')?.addEventListener('click', () => {
     openSosShield({ state, chain: computeDiscipline().chain, tonePreset, esc, onDone: () => toast('Line held. Respect.', { tone: 'ok' }) });
   });
-  document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
-  document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = true; focus.minimized = false; renderFocus(); });
+  document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = !focus.open; focus.minimized = false; saveFocusState(); renderFocus(); });
+  document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = !focus.open; focus.minimized = false; saveFocusState(); renderFocus(); });
   document.getElementById('btn-rail-toggle')?.addEventListener('click', () => {
     railCollapsed = !railCollapsed;
     localStorage.setItem('batcomputer_rail_collapsed', railCollapsed ? '1' : '0');
@@ -4089,6 +4259,13 @@ function bindEvents() {
   });
 
   if (activeTab === 'physique') {
+    document.querySelectorAll('[data-body-mode]').forEach((b) => {
+      b.onclick = () => { bodyMode = b.dataset.bodyMode; render(); };
+    });
+    if (bodyMode === 'nutrition') {
+      bindNutritionEvents();
+      return;
+    }
     document.querySelectorAll('[data-anat-layer]').forEach((b) => {
       b.onclick = () => { anatomyLayer = b.dataset.anatLayer; render(); };
     });
@@ -4120,6 +4297,26 @@ function bindEvents() {
       render();
       await sync.send('PATCH', '/api/meta', { workouts: state.meta.workouts }, state);
       toast(doc.weightKg > prevPr && prevPr > 0 ? `NEW PR! ${doc.exercise} ${doc.weightKg}kg` : `Logged ${doc.exercise}`, { tone: 'ok' });
+    });
+    document.querySelectorAll('[data-quick-muscle]').forEach((b) => {
+      b.onclick = async () => {
+        const m = b.dataset.quickMuscle;
+        const map = { chest: ['push', 'Chest Session'], back: ['pull', 'Back Session'], shoulders: ['push', 'Shoulders Session'], arms: ['pull', 'Arms Session'], core: ['core', 'Core Session'], legs: ['legs', 'Legs Session'] };
+        const [split, exercise] = map[m] || ['full', 'Workout'];
+        const todayKey = isoDate(new Date());
+        const doc = { id: uid('wo'), date: todayKey, split, exercise, sets: 3, reps: 10, weightKg: 40 };
+        state.meta.workouts = [doc, ...(state.meta?.workouts || [])].slice(0, 200);
+        const gymH = state.habits.find((h) => /gym|workout|train/i.test(h.name));
+        if (gymH && !isHabitDone(gymH, todayKey)) {
+          gymH.logs = gymH.logs || {};
+          gymH.logs[todayKey] = Number(gymH.target || 1);
+          await sync.send('PATCH', `/api/habits/${gymH.id}`, { logs: gymH.logs }, state);
+        }
+        caveAudio.confirm();
+        render();
+        await sync.send('PATCH', '/api/meta', { workouts: state.meta.workouts }, state);
+        toast(`+1 ${m[0].toUpperCase() + m.slice(1)} logged — strength boosted!`, { tone: 'ok' });
+      };
     });
     document.querySelectorAll('[data-del-workout]').forEach((b) => {
       b.onclick = async () => {
@@ -4185,9 +4382,28 @@ function bindEvents() {
   }
 
   if (activeTab === 'overview') {
-    document.querySelectorAll('[data-holo-mode]').forEach((b) => { b.onclick = () => { holo.mode = b.dataset.holoMode; render(); }; });
-    document.getElementById('holo-reset')?.addEventListener('click', () => holo.reset());
-    document.getElementById('holo-full')?.addEventListener('click', () => { holoFullscreen = !holoFullscreen; render(); });
+    document.getElementById('holo-card')?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openContextMenu(e.clientX, e.clientY, [
+        { label: 'Mode: Emblem', active: holo.mode === 'emblem', action: () => { holo.mode = 'emblem'; render(); } },
+        { label: 'Mode: Gotham', active: holo.mode === 'city', action: () => { holo.mode = 'city'; render(); } },
+        { label: 'Mode: Stats', active: holo.mode === 'data', action: () => { holo.mode = 'data'; render(); } },
+        { sep: true },
+        { label: 'Reset 3D View', action: () => holo.reset() },
+        { label: holoFullscreen ? 'Exit Fullscreen' : 'Maximize Fullscreen', action: () => { holoFullscreen = !holoFullscreen; render(); } }
+      ]);
+    });
+    document.getElementById('consistency-card')?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openContextMenu(e.clientX, e.clientY, [
+        { label: 'Export JSON Backup', action: () => exportBackup() },
+        { label: 'Import JSON Backup', action: () => document.getElementById('import-input')?.click() },
+        { sep: true },
+        { label: 'Full 365-Day Year', action: () => { activeTab = 'progress'; progressMode = 'year'; render(); } },
+        { sep: true },
+        { label: 'Start Fresh (Reset)', danger: true, action: () => startFreshData() }
+      ]);
+    });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
     document.querySelectorAll('[data-tone-pick]').forEach((b) => {
       b.onclick = async () => {
@@ -4196,6 +4412,7 @@ function bindEvents() {
         state.meta = { ...(state.meta || {}), tonePreset };
         render();
         await sync.send('PATCH', '/api/meta', { tonePreset }, state);
+        toast(`Tone: ${tonePreset[0].toUpperCase() + tonePreset.slice(1)} — “${getTone(tonePreset).greeting()}”`, { tone: 'ok' });
       };
     });
     document.getElementById('btn-goto-deen')?.addEventListener('click', () => { activeTab = 'progress'; progressMode = 'deen'; render(); });
@@ -4229,7 +4446,6 @@ function bindEvents() {
       openOverdueTriage({ state, todayKey, tmrKey: isoDate(addDays(new Date(), 1)), nextWeekKey: isoDate(addDays(new Date(), 7)), esc, openModal, sync, render, toast });
     });
     document.getElementById('btn-alerts')?.addEventListener('click', toggleReminders);
-    document.getElementById('btn-watch')?.addEventListener('click', toggleNightWatch);
     document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
     document.getElementById('btn-pact')?.addEventListener('click', openPactModal);
     document.getElementById('btn-login-log')?.addEventListener('click', openLoginLogModal);
@@ -5326,7 +5542,6 @@ function bindEvents() {
           <div class="grid grid-cols-2 gap-2 text-xs text-[var(--text-sec)] pt-1">
             <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="floorMode" checked /> Enable Floor Mode</label>
             <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="freezeStreak" /> Freeze Streak</label>
-            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="nightWatch" /> Dim Night Watch</label>
             <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="logWater" /> Log +0.5L Water</label>
             <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="stopFocus" /> Pause Focus Timer</label>
           </div>
@@ -5350,7 +5565,6 @@ function bindEvents() {
               floorMode: fd.get('floorMode') === 'on',
               exitFloorMode: false,
               freezeStreak: fd.get('freezeStreak') === 'on',
-              nightWatch: fd.get('nightWatch') === 'on',
               stopFocus: fd.get('stopFocus') === 'on',
               logWater: fd.get('logWater') === 'on',
               setMood: '',
@@ -5429,6 +5643,440 @@ function bindEvents() {
       };
     });
   }
+
+  if (activeTab === 'journal') bindJournalEvents();
+}
+
+function bindNutritionEvents() {
+  const ensureNutrition = () => {
+    const n = normalizeNutrition(state.meta?.nutrition);
+    state.meta = { ...(state.meta || {}), nutrition: n };
+    return n;
+  };
+  const saveNutrition = async () => {
+    await sync.send('PATCH', '/api/meta', { nutrition: state.meta.nutrition }, state);
+  };
+  const shiftDate = (delta) => {
+    const [y, m, d] = nutritionDate.split('-').map(Number);
+    nutritionDate = isoDate(addDays(new Date(y, m - 1, d), delta));
+    render();
+  };
+
+  document.getElementById('nut-prev-day')?.addEventListener('click', () => shiftDate(-1));
+  document.getElementById('nut-next-day')?.addEventListener('click', () => shiftDate(1));
+  document.getElementById('nut-today-btn')?.addEventListener('click', () => { nutritionDate = isoDate(new Date()); render(); });
+  document.getElementById('nut-date')?.addEventListener('change', (e) => { if (e.target.value) { nutritionDate = e.target.value; render(); } });
+  document.querySelectorAll('[data-nut-day]').forEach((b) => {
+    b.onclick = () => { nutritionDate = b.dataset.nutDay; render(); };
+  });
+
+  document.getElementById('nut-targets-btn')?.addEventListener('click', () => {
+    const n = ensureNutrition();
+    openModal({
+      title: 'Daily Calorie & Macro Targets',
+      submitLabel: 'Save Targets',
+      maxWidth: 'max-w-sm',
+      bodyHtml: `
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block text-xs text-[var(--text-muted)] col-span-2">Calories (kcal)<input name="calories" type="number" min="500" max="10000" required value="${n.targets.calories}" class="field w-full px-3 py-2 text-sm mono mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Protein (g)<input name="protein" type="number" min="0" max="600" value="${n.targets.protein}" class="field w-full px-3 py-2 text-sm mono mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)]">Carbs (g)<input name="carbs" type="number" min="0" max="1200" value="${n.targets.carbs}" class="field w-full px-3 py-2 text-sm mono mt-1" /></label>
+          <label class="block text-xs text-[var(--text-muted)] col-span-2">Fat (g)<input name="fat" type="number" min="0" max="400" value="${n.targets.fat}" class="field w-full px-3 py-2 text-sm mono mt-1" /></label>
+        </div>
+      `,
+      onSubmit: async (fd) => {
+        n.targets = {
+          calories: Math.max(500, Math.min(10000, Math.round(Number(fd.get('calories')) || 2200))),
+          protein: Math.max(0, Math.min(600, Math.round(Number(fd.get('protein')) || 0))),
+          carbs: Math.max(0, Math.min(1200, Math.round(Number(fd.get('carbs')) || 0))),
+          fat: Math.max(0, Math.min(400, Math.round(Number(fd.get('fat')) || 0)))
+        };
+        render();
+        await saveNutrition();
+        toast('Nutrition targets updated', { tone: 'ok' });
+      }
+    });
+  });
+
+  document.getElementById('nut-add-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const name = String(fd.get('name') || '').trim();
+    const calories = Math.max(0, Math.min(10000, Math.round(Number(fd.get('calories')) || 0)));
+    if (!name) return;
+    const n = ensureNutrition();
+    const entry = {
+      id: uid('food'),
+      date: nutritionDate,
+      time: nowHm(),
+      meal: String(fd.get('meal') || 'snack'),
+      name,
+      calories,
+      protein: Math.max(0, Math.round(Number(fd.get('protein')) || 0)),
+      carbs: Math.max(0, Math.round(Number(fd.get('carbs')) || 0)),
+      fat: Math.max(0, Math.round(Number(fd.get('fat')) || 0))
+    };
+    n.logs.unshift(entry);
+    n.logs = n.logs.slice(0, 500);
+    render();
+    await saveNutrition();
+    toast(`Logged ${name} (${calories} kcal)`, { tone: 'ok' });
+  });
+
+  document.querySelectorAll('[data-nut-quick]').forEach((b) => {
+    b.onclick = async () => {
+      const n = ensureNutrition();
+      const qf = n.quickFoods.find((x) => x.id === b.dataset.nutQuick);
+      if (!qf) return;
+      n.logs.unshift({
+        id: uid('food'),
+        date: nutritionDate,
+        time: nowHm(),
+        meal: qf.meal || 'snack',
+        name: qf.name,
+        calories: qf.calories,
+        protein: qf.protein || 0,
+        carbs: qf.carbs || 0,
+        fat: qf.fat || 0
+      });
+      n.logs = n.logs.slice(0, 500);
+      render();
+      await saveNutrition();
+      toast(`Added ${qf.name} (${qf.calories} kcal)`, { tone: 'ok' });
+    };
+  });
+
+  document.querySelectorAll('[data-nut-del-quick]').forEach((b) => {
+    b.onclick = async () => {
+      const n = ensureNutrition();
+      n.quickFoods = n.quickFoods.filter((x) => x.id !== b.dataset.nutDelQuick);
+      render();
+      await saveNutrition();
+    };
+  });
+
+  document.querySelectorAll('[data-nut-fav]').forEach((b) => {
+    b.onclick = async () => {
+      const n = ensureNutrition();
+      const item = n.logs.find((x) => x.id === b.dataset.nutFav);
+      if (!item) return;
+      const exists = n.quickFoods.some((q) => q.name.toLowerCase() === item.name.toLowerCase() && q.calories === item.calories);
+      if (exists) return toast('Already in Quick Add');
+      n.quickFoods.unshift({ id: uid('qf'), name: item.name, calories: item.calories, protein: item.protein || 0, carbs: item.carbs || 0, fat: item.fat || 0, meal: item.meal || 'snack' });
+      n.quickFoods = n.quickFoods.slice(0, 40);
+      render();
+      await saveNutrition();
+      toast(`Saved "${item.name}" to Quick Add`, { tone: 'ok' });
+    };
+  });
+
+  document.querySelectorAll('[data-nut-dup]').forEach((b) => {
+    b.onclick = async () => {
+      const n = ensureNutrition();
+      const item = n.logs.find((x) => x.id === b.dataset.nutDup);
+      if (!item) return;
+      n.logs.unshift({ ...item, id: uid('food'), date: nutritionDate, time: nowHm() });
+      n.logs = n.logs.slice(0, 500);
+      render();
+      await saveNutrition();
+      toast(`Logged ${item.name} again`, { tone: 'ok' });
+    };
+  });
+
+  document.querySelectorAll('[data-nut-del]').forEach((b) => {
+    b.onclick = async () => {
+      const n = ensureNutrition();
+      const item = n.logs.find((x) => x.id === b.dataset.nutDel);
+      if (!item) return;
+      const idx = n.logs.indexOf(item);
+      n.logs = n.logs.filter((x) => x.id !== item.id);
+      pushUndo(`remove "${item.name}"`, async () => {
+        const n2 = ensureNutrition();
+        n2.logs.splice(Math.max(0, idx), 0, item);
+        await saveNutrition();
+      });
+      render();
+      await saveNutrition();
+      toast('Food removed', { undoable: true });
+    };
+  });
+}
+
+function nowHm() {
+  const n = new Date();
+  return `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`;
+}
+
+async function createJournalEntry(opts = {}) {
+  if (!Array.isArray(state.journal)) state.journal = [];
+  const nowIso = new Date().toISOString();
+  const doc = {
+    id: uid('jrn'),
+    date: opts.date || isoDate(new Date()),
+    time: opts.time || nowHm(),
+    title: opts.title ?? '',
+    body: opts.body ?? '',
+    category: opts.category || (journalUi.category !== 'all' ? journalUi.category : 'daily'),
+    mood: opts.mood ?? ((state.meta?.moodLog || {})[isoDate(new Date())] || ''),
+    tags: Array.isArray(opts.tags) ? opts.tags : [],
+    pinned: Boolean(opts.pinned),
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+  journalUi.showOneLiners = false;
+  state.journal.unshift(doc);
+  selectedJournalId = doc.id;
+  render();
+  setTimeout(() => {
+    const target = opts.title ? document.getElementById('jrn-body') : document.getElementById('jrn-title');
+    if (target) { target.focus(); if (target.tagName === 'TEXTAREA') target.setSelectionRange(target.value.length, target.value.length); }
+  }, 20);
+  await sync.send('POST', '/api/journal', doc, state);
+}
+
+function bindJournalEvents() {
+  if (!Array.isArray(state.journal)) state.journal = [];
+  const entries = state.journal;
+  const filtered = filterJournalEntries(entries, {
+    query: journalUi.search,
+    category: journalUi.category,
+    mood: journalUi.mood,
+    pinnedOnly: journalUi.pinnedOnly
+  });
+  const active = filtered.find((e) => e.id === selectedJournalId)
+    || entries.find((e) => e.id === selectedJournalId)
+    || filtered[0]
+    || null;
+  if (active) selectedJournalId = active.id;
+
+  const refreshListOnly = () => {
+    const listEl = document.getElementById('jrn-list');
+    if (!listEl) return;
+    const f = filterJournalEntries(state.journal, {
+      query: journalUi.search,
+      category: journalUi.category,
+      mood: journalUi.mood,
+      pinnedOnly: journalUi.pinnedOnly
+    });
+    listEl.innerHTML = renderJournalListMarkup(f, selectedJournalId, esc);
+    listEl.querySelectorAll('[data-jrn-sel]').forEach((b) => {
+      b.onclick = () => { selectedJournalId = b.dataset.jrnSel; render(); };
+    });
+  };
+
+  document.getElementById('jrn-new-btn')?.addEventListener('click', () => createJournalEntry());
+  document.getElementById('jrn-empty-new')?.addEventListener('click', () => createJournalEntry());
+  document.getElementById('jrn-export-md')?.addEventListener('click', () => {
+    if (!state.journal.length) return toast('No journal entries to export yet');
+    const md = formatJournalMarkdown(state.journal);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `batcomputer-journal-${isoDate(new Date())}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast(`Exported ${state.journal.length} journal entries`, { tone: 'ok' });
+  });
+
+  document.querySelectorAll('[data-jrn-view]').forEach((b) => {
+    b.onclick = () => { journalUi.showOneLiners = b.dataset.jrnView === 'oneliners'; render(); };
+  });
+  document.querySelectorAll('[data-jrn-promote]').forEach((b) => {
+    b.onclick = () => {
+      const dk = b.dataset.jrnPromote;
+      const line = (state.meta?.dailyJournal || {})[dk] || '';
+      const mood = (state.meta?.moodLog || {})[dk] || '';
+      createJournalEntry({ date: dk, title: `Reflection — ${dk}`, body: `${line}\n\n`, category: 'reflection', mood });
+    };
+  });
+  document.querySelectorAll('[data-jrn-tpl-new]').forEach((b) => {
+    b.onclick = () => {
+      const tpl = JOURNAL_TEMPLATES.find((t) => t.id === b.dataset.jrnTplNew);
+      if (tpl) createJournalEntry({ title: tpl.title, body: tpl.body, category: tpl.category });
+    };
+  });
+  document.querySelectorAll('[data-jrn-sel]').forEach((b) => {
+    b.onclick = () => { selectedJournalId = b.dataset.jrnSel; render(); };
+  });
+
+  const searchIn = document.getElementById('jrn-search');
+  if (searchIn) searchIn.oninput = (e) => { journalUi.search = e.target.value; refreshListOnly(); };
+  document.getElementById('jrn-cat-filter')?.addEventListener('change', (e) => { journalUi.category = e.target.value; render(); });
+  document.getElementById('jrn-mood-filter')?.addEventListener('change', (e) => { journalUi.mood = e.target.value; render(); });
+  document.getElementById('jrn-pin-filter')?.addEventListener('click', () => { journalUi.pinnedOnly = !journalUi.pinnedOnly; render(); });
+
+  if (!active) return;
+
+  let saveTimer = null;
+  const setStatus = (txt) => {
+    const el = document.getElementById('jrn-save-status');
+    if (el) el.textContent = txt;
+  };
+  const updateMetrics = () => {
+    const w = countWords(active.body);
+    const rm = Math.max(1, Math.ceil(w / 200));
+    const el = document.getElementById('jrn-metrics');
+    if (el) el.textContent = `${w} word${w === 1 ? '' : 's'} · ${String(active.body || '').length.toLocaleString()} chars · ~${rm} min read`;
+  };
+  const scheduleSave = (patchFn) => {
+    active.updatedAt = new Date().toISOString();
+    setStatus('Saving…');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      const patch = patchFn();
+      const ok = await sync.send('PATCH', `/api/journal/${active.id}`, { ...patch, updatedAt: active.updatedAt }, state);
+      setStatus(ok ? 'Saved ✓' : 'Saved locally (queued)');
+      refreshListOnly();
+    }, 550);
+  };
+  const saveNow = async (patch) => {
+    active.updatedAt = new Date().toISOString();
+    setStatus('Saving…');
+    const ok = await sync.send('PATCH', `/api/journal/${active.id}`, { ...patch, updatedAt: active.updatedAt }, state);
+    setStatus(ok ? 'Saved ✓' : 'Saved locally (queued)');
+  };
+
+  document.getElementById('jrn-title')?.addEventListener('input', (e) => {
+    active.title = e.target.value;
+    scheduleSave(() => ({ title: active.title }));
+  });
+  document.getElementById('jrn-body')?.addEventListener('input', (e) => {
+    active.body = e.target.value;
+    updateMetrics();
+    scheduleSave(() => ({ body: active.body }));
+  });
+  document.getElementById('jrn-tags')?.addEventListener('input', (e) => {
+    active.tags = parseTagsInput(e.target.value);
+    scheduleSave(() => ({ tags: active.tags }));
+  });
+  document.getElementById('jrn-date')?.addEventListener('change', async (e) => {
+    active.date = e.target.value || isoDate(new Date());
+    await saveNow({ date: active.date });
+    refreshListOnly();
+  });
+  document.getElementById('jrn-time')?.addEventListener('change', async (e) => {
+    active.time = e.target.value || nowHm();
+    await saveNow({ time: active.time });
+    refreshListOnly();
+  });
+  document.getElementById('jrn-cat')?.addEventListener('change', async (e) => {
+    active.category = e.target.value;
+    await saveNow({ category: active.category });
+    refreshListOnly();
+  });
+  document.querySelectorAll('[data-jrn-mood]').forEach((b) => {
+    b.onclick = async () => {
+      const m = b.dataset.jrnMood;
+      active.mood = active.mood === m ? '' : m;
+      document.querySelectorAll('[data-jrn-mood]').forEach((x) => x.classList.toggle('on', x.dataset.jrnMood === active.mood));
+      await saveNow({ mood: active.mood });
+      refreshListOnly();
+    };
+  });
+  document.getElementById('jrn-pin-btn')?.addEventListener('click', async () => {
+    active.pinned = !active.pinned;
+    render();
+    await saveNow({ pinned: active.pinned });
+  });
+  document.getElementById('jrn-zen-btn')?.addEventListener('click', () => {
+    journalUi.zen = !journalUi.zen;
+    render();
+    setTimeout(() => document.getElementById('jrn-body')?.focus(), 20);
+  });
+  document.getElementById('jrn-copy-btn')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(formatEntryMarkdown(active));
+      toast('Copied entry as Markdown', { tone: 'ok' });
+    } catch (_) {
+      toast('Clipboard unavailable', { tone: 'urgent' });
+    }
+  });
+  document.getElementById('jrn-prompt-btn')?.addEventListener('click', () => {
+    const prompt = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
+    journalPromptIdx += 1;
+    const sep = active.body.trim() ? '\n\n' : '';
+    active.body = `${active.body}${sep}> ${prompt}\n`;
+    const ta = document.getElementById('jrn-body');
+    if (ta) {
+      ta.value = active.body;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      ta.scrollTop = ta.scrollHeight;
+    }
+    updateMetrics();
+    scheduleSave(() => ({ body: active.body }));
+  });
+  document.querySelectorAll('[data-jrn-tpl]').forEach((b) => {
+    b.onclick = async () => {
+      const tpl = JOURNAL_TEMPLATES.find((t) => t.id === b.dataset.jrnTpl);
+      if (!tpl) return;
+      if (active.body.trim().length > 0) {
+        const sep = '\n\n';
+        active.body = `${active.body}${sep}${tpl.body}`;
+      } else {
+        active.title = active.title || tpl.title;
+        active.category = tpl.category;
+        active.body = tpl.body;
+      }
+      render();
+      await saveNow({ title: active.title, category: active.category, body: active.body });
+      setTimeout(() => document.getElementById('jrn-body')?.focus(), 20);
+    };
+  });
+  document.getElementById('jrn-mic-btn')?.addEventListener('click', () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return toast('Voice dictation not supported in this browser');
+    const btn = document.getElementById('jrn-mic-btn');
+    if (journalRec) {
+      try { journalRec.stop(); } catch (_) {}
+      journalRec = null;
+      if (btn) btn.textContent = 'Mic';
+      return;
+    }
+    try {
+      journalRec = new SR();
+      journalRec.lang = 'en-US';
+      journalRec.interimResults = false;
+      journalRec.continuous = true;
+      if (btn) btn.textContent = 'Stop';
+      journalRec.onresult = (ev) => {
+        let added = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) added += `${ev.results[i][0].transcript} `;
+        }
+        if (added.trim()) {
+          const sp = active.body && !/\s$/.test(active.body) ? ' ' : '';
+          active.body = `${active.body}${sp}${added.trim()}`;
+          const ta = document.getElementById('jrn-body');
+          if (ta) { ta.value = active.body; ta.scrollTop = ta.scrollHeight; }
+          updateMetrics();
+          scheduleSave(() => ({ body: active.body }));
+        }
+      };
+      journalRec.onerror = () => { journalRec = null; if (btn) btn.textContent = 'Mic'; };
+      journalRec.onend = () => { journalRec = null; if (btn) btn.textContent = 'Mic'; };
+      journalRec.start();
+    } catch (_) {
+      journalRec = null;
+      if (btn) btn.textContent = 'Mic';
+      toast('Could not start microphone');
+    }
+  });
+  document.getElementById('jrn-del-btn')?.addEventListener('click', async () => {
+    const ok = await confirmDialog('Delete journal entry?', `Remove "${active.title || active.date || 'Untitled'}" permanently?`, 'Delete Entry');
+    if (!ok) return;
+    const removed = active;
+    const idx = state.journal.indexOf(removed);
+    state.journal = state.journal.filter((x) => x.id !== removed.id);
+    selectedJournalId = state.journal[0]?.id || null;
+    pushUndo(`delete journal entry`, async () => {
+      state.journal.splice(Math.max(0, idx), 0, removed);
+      await sync.send('POST', '/api/journal', removed, state);
+    });
+    render();
+    await sync.send('DELETE', `/api/journal/${removed.id}`, undefined, state);
+    toast('Entry deleted', { undoable: true });
+  });
 }
 
 // Optional Passcode Gate (#19) — only active when APP_PASSCODE is set in .env

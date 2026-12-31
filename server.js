@@ -137,6 +137,7 @@ app.post('/api/backups/restore', async (req, res) => {
       getCollection('goals').deleteMany({}),
       getCollection('reviews').deleteMany({}),
       getCollection('groceries').deleteMany({}),
+      getCollection('journal').deleteMany({}),
       getCollection('meta').deleteMany({})
     ]);
     await Promise.all([
@@ -145,6 +146,7 @@ app.post('/api/backups/restore', async (req, res) => {
       snap.goals?.length ? getCollection('goals').insertMany(snap.goals) : Promise.resolve(),
       snap.reviews?.length ? getCollection('reviews').insertMany(snap.reviews) : Promise.resolve(),
       snap.groceries?.length ? getCollection('groceries').insertMany(snap.groceries) : Promise.resolve(),
+      snap.journal?.length ? getCollection('journal').insertMany(snap.journal) : Promise.resolve(),
       getCollection('meta').insertOne({ key: 'planner_meta', ...(snap.meta || {}), updatedAt: new Date().toISOString() })
     ]);
     broadcastChange('restore');
@@ -242,6 +244,8 @@ const TODO_STATUSES = new Set(['todo', 'in_progress', 'done']);
 const GOAL_STATUSES = new Set(['on_track', 'locked_in', 'at_risk', 'completed']);
 const RECURRENCE = new Set(['none', 'daily', 'weekdays', 'weekly']);
 const GROCERY_CATS = new Set(['Produce', 'Protein', 'Dairy', 'Pantry', 'Drinks', 'Other']);
+const JOURNAL_CATS = new Set(['daily', 'reflection', 'gratitude', 'braindump', 'deen', 'work', 'fitness', 'idea', 'win', 'vent']);
+const JOURNAL_MOODS = new Set(['', 'locked', 'sharp', 'steady', 'tired', 'low']);
 
 function str(v, max = 300) {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -456,6 +460,39 @@ const VALIDATORS = {
       out.checked = out.checked ?? false;
     }
     return { data: out };
+  },
+  journal(body, isCreate) {
+    const cleanTags = Array.isArray(body.tags)
+      ? [...new Set(body.tags.map((t) => str(String(t || ''), 24).toLowerCase().replace(/[^a-z0-9_-]/g, '')).filter(Boolean))].slice(0, 10)
+      : undefined;
+    const rawTime = typeof body.time === 'string' && /^\d{2}:\d{2}$/.test(body.time.trim()) ? body.time.trim() : undefined;
+    const out = pickDefined({
+      date: body.date !== undefined ? safeDate(body.date) : undefined,
+      time: body.time !== undefined ? (rawTime || '09:00') : undefined,
+      title: body.title !== undefined ? str(body.title, 160) : undefined,
+      body: body.body !== undefined ? str(body.body, 20000) : undefined,
+      category: body.category !== undefined ? (JOURNAL_CATS.has(body.category) ? body.category : 'daily') : undefined,
+      mood: body.mood !== undefined ? (JOURNAL_MOODS.has(body.mood) ? body.mood : '') : undefined,
+      tags: cleanTags,
+      pinned: body.pinned !== undefined ? bool(body.pinned) : undefined,
+      createdAt: body.createdAt !== undefined ? str(body.createdAt, 40) : undefined,
+      updatedAt: body.updatedAt !== undefined ? str(body.updatedAt, 40) : undefined
+    });
+    if (isCreate) {
+      out.date = out.date || new Date().toISOString().slice(0, 10);
+      out.time = out.time || new Date().toTimeString().slice(0, 5);
+      out.title = out.title || '';
+      out.body = out.body || '';
+      out.category = out.category || 'daily';
+      out.mood = out.mood || '';
+      out.tags = out.tags || [];
+      out.pinned = out.pinned ?? false;
+      out.createdAt = out.createdAt || new Date().toISOString();
+      out.updatedAt = out.updatedAt || out.createdAt;
+    } else if (Object.keys(out).length > 0 && !out.updatedAt) {
+      out.updatedAt = new Date().toISOString();
+    }
+    return { data: out };
   }
 };
 
@@ -512,12 +549,13 @@ async function writeDailySnapshot() {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
     const dayKey = new Date().toISOString().slice(0, 10);
     const file = path.join(BACKUP_DIR, `snapshot-${dayKey}.json`);
-    const [todos, habits, goals, reviews, groceries, meta] = await Promise.all([
+    const [todos, habits, goals, reviews, groceries, journal, meta] = await Promise.all([
       getCollection('todos').find({}).toArray(),
       getCollection('habits').find({}).toArray(),
       getCollection('goals').find({}).toArray(),
       getCollection('reviews').find({}).sort({ weekKey: -1 }).toArray(),
       getCollection('groceries').find({}).toArray(),
+      getCollection('journal').find({}).sort({ date: -1, time: -1, updatedAt: -1 }).toArray(),
       getCollection('meta').findOne({ key: 'planner_meta' })
     ]);
     const payload = {
@@ -527,6 +565,7 @@ async function writeDailySnapshot() {
       goals: goals.map(stripMongoId),
       reviews: reviews.map(stripMongoId),
       groceries: groceries.map(stripMongoId),
+      journal: journal.map(stripMongoId),
       meta: stripMongoId(meta) || {}
     };
     fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
@@ -615,12 +654,13 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/state', async (_req, res) => {
   if (!requireDb(res)) return;
   try {
-    const [todos, habits, goals, reviews, groceries, meta] = await Promise.all([
+    const [todos, habits, goals, reviews, groceries, journal, meta] = await Promise.all([
       getCollection('todos').find({}).toArray(),
       getCollection('habits').find({}).toArray(),
       getCollection('goals').find({}).toArray(),
       getCollection('reviews').find({}).sort({ weekKey: -1 }).toArray(),
       getCollection('groceries').find({}).toArray(),
+      getCollection('journal').find({}).sort({ date: -1, time: -1, updatedAt: -1 }).toArray(),
       getCollection('meta').findOne({ key: 'planner_meta' })
     ]);
     res.json({
@@ -629,6 +669,7 @@ app.get('/api/state', async (_req, res) => {
       goals: goals.map(stripMongoId),
       reviews: reviews.map(stripMongoId),
       groceries: groceries.map(stripMongoId),
+      journal: journal.map(stripMongoId),
       meta: stripMongoId(meta) || { updatedAt: new Date().toISOString() }
     });
   } catch (err) {
@@ -811,6 +852,40 @@ app.patch('/api/meta', async (req, res) => {
           weightKg: Math.max(0, Math.min(600, num(w?.weightKg, 0, 600, 0)))
         })).filter((w) => w.exercise.length > 0)
       : undefined,
+    nutrition: req.body.nutrition && typeof req.body.nutrition === 'object' && !Array.isArray(req.body.nutrition)
+      ? {
+          targets: {
+            calories: Math.max(500, Math.min(10000, Math.round(num(req.body.nutrition.targets?.calories, 500, 10000, 2200)))),
+            protein: Math.max(0, Math.min(600, Math.round(num(req.body.nutrition.targets?.protein, 0, 600, 150)))),
+            carbs: Math.max(0, Math.min(1200, Math.round(num(req.body.nutrition.targets?.carbs, 0, 1200, 220)))),
+            fat: Math.max(0, Math.min(400, Math.round(num(req.body.nutrition.targets?.fat, 0, 400, 70))))
+          },
+          quickFoods: Array.isArray(req.body.nutrition.quickFoods)
+            ? req.body.nutrition.quickFoods.slice(0, 40).map((f) => ({
+                id: sanitizeId(f?.id) || uid('qf'),
+                name: str(f?.name, 100),
+                calories: Math.max(0, Math.min(10000, Math.round(num(f?.calories, 0, 10000, 0)))),
+                protein: Math.max(0, Math.min(500, Math.round(num(f?.protein, 0, 500, 0)))),
+                carbs: Math.max(0, Math.min(800, Math.round(num(f?.carbs, 0, 800, 0)))),
+                fat: Math.max(0, Math.min(300, Math.round(num(f?.fat, 0, 300, 0)))),
+                meal: ['breakfast', 'lunch', 'dinner', 'snack'].includes(f?.meal) ? f.meal : 'snack'
+              })).filter((f) => f.name.length > 0)
+            : [],
+          logs: Array.isArray(req.body.nutrition.logs)
+            ? req.body.nutrition.logs.slice(0, 500).map((l) => ({
+                id: sanitizeId(l?.id) || uid('food'),
+                date: safeDate(l?.date) || new Date().toISOString().slice(0, 10),
+                time: typeof l?.time === 'string' && /^\d{2}:\d{2}$/.test(l.time) ? l.time : '',
+                meal: ['breakfast', 'lunch', 'dinner', 'snack'].includes(l?.meal) ? l.meal : 'snack',
+                name: str(l?.name, 120),
+                calories: Math.max(0, Math.min(10000, Math.round(num(l?.calories, 0, 10000, 0)))),
+                protein: Math.max(0, Math.min(500, Math.round(num(l?.protein, 0, 500, 0)))),
+                carbs: Math.max(0, Math.min(800, Math.round(num(l?.carbs, 0, 800, 0)))),
+                fat: Math.max(0, Math.min(300, Math.round(num(l?.fat, 0, 300, 0))))
+              })).filter((l) => l.name.length > 0)
+            : []
+        }
+      : undefined,
     capsules: Array.isArray(req.body.capsules)
       ? req.body.capsules.slice(0, 60).map((c) => ({
           id: sanitizeId(c?.id) || uid('cap'),
@@ -908,7 +983,6 @@ app.patch('/api/meta', async (req, res) => {
             floorMode: bool(p?.actions?.floorMode, false),
             exitFloorMode: bool(p?.actions?.exitFloorMode, false),
             freezeStreak: bool(p?.actions?.freezeStreak, false),
-            nightWatch: bool(p?.actions?.nightWatch, false),
             stopFocus: bool(p?.actions?.stopFocus, false),
             logWater: bool(p?.actions?.logWater, false),
             setMood: ['', 'locked', 'sharp', 'steady', 'tired', 'low'].includes(p?.actions?.setMood) ? (p.actions.setMood || '') : '',
@@ -960,6 +1034,7 @@ app.post('/api/seed', async (req, res) => {
       getCollection('goals').deleteMany({}),
       getCollection('reviews').deleteMany({}),
       getCollection('groceries').deleteMany({}),
+      getCollection('journal').deleteMany({}),
       getCollection('meta').deleteMany({})
     ]);
     await Promise.all([
@@ -970,7 +1045,7 @@ app.post('/api/seed', async (req, res) => {
       getCollection('groceries').insertMany(seed.groceries),
       getCollection('meta').insertOne(seed.meta)
     ]);
-    res.json(seed);
+    res.json({ ...seed, journal: [] });
   } catch (err) {
     console.error('[BATCOMPUTER] POST /api/seed failed:', err.message);
     res.status(500).json({ error: 'Failed to re-seed database.' });
@@ -980,12 +1055,13 @@ app.post('/api/seed', async (req, res) => {
 app.get('/api/export', async (_req, res) => {
   if (!requireDb(res)) return;
   try {
-    const [todos, habits, goals, reviews, groceries, meta] = await Promise.all([
+    const [todos, habits, goals, reviews, groceries, journal, meta] = await Promise.all([
       getCollection('todos').find({}).toArray(),
       getCollection('habits').find({}).toArray(),
       getCollection('goals').find({}).toArray(),
       getCollection('reviews').find({}).sort({ weekKey: -1 }).toArray(),
       getCollection('groceries').find({}).toArray(),
+      getCollection('journal').find({}).sort({ date: -1, time: -1, updatedAt: -1 }).toArray(),
       getCollection('meta').findOne({ key: 'planner_meta' })
     ]);
     res.setHeader('Content-Disposition', 'attachment; filename="batcomputer-2027-backup.json"');
@@ -996,6 +1072,7 @@ app.get('/api/export', async (_req, res) => {
       goals: goals.map(stripMongoId),
       reviews: reviews.map(stripMongoId),
       groceries: groceries.map(stripMongoId),
+      journal: journal.map(stripMongoId),
       meta: stripMongoId(meta) || {}
     });
   } catch (err) {
@@ -1010,7 +1087,7 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
   if (!p || !Array.isArray(p.todos) || !Array.isArray(p.habits) || !Array.isArray(p.goals)) {
     return res.status(400).json({ error: 'Invalid backup format.' });
   }
-  const validateArr = (col, arr, prefix) => (Array.isArray(arr) ? arr : []).slice(0, 500).map((doc) => {
+  const validateArr = (col, arr, prefix, limit = 500) => (Array.isArray(arr) ? arr : []).slice(0, limit).map((doc) => {
     const { data } = VALIDATORS[col](doc || {}, true);
     if (!data) return null;
     return { ...data, id: sanitizeId(doc?.id) || uid(prefix) };
@@ -1022,6 +1099,7 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
     const goals = validateArr('goals', p.goals, 'goal');
     const reviews = validateArr('reviews', p.reviews, 'rev');
     const groceries = validateArr('groceries', p.groceries, 'groc');
+    const journal = validateArr('journal', p.journal, 'jrn', 1000);
     const meta = {
       key: 'planner_meta',
       title: 'BATCOMPUTER // 2027 LIFE PLANNER',
@@ -1047,6 +1125,7 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
       tonePreset: ["batman", "alfred", "minimal"].includes(p.meta?.tonePreset) ? p.meta.tonePreset : "batman",
       accentPreset: ["gold", "cyan", "crimson", "silver"].includes(p.meta?.accentPreset) ? p.meta.accentPreset : "gold",
       workouts: Array.isArray(p.meta?.workouts) ? p.meta.workouts.slice(0, 200) : [],
+      ...(p.meta?.nutrition && typeof p.meta.nutrition === 'object' ? { nutrition: p.meta.nutrition } : {}),
       capsules: Array.isArray(p.meta?.capsules) ? p.meta.capsules.slice(0, 60) : [],
       decisions: Array.isArray(p.meta?.decisions) ? p.meta.decisions.slice(0, 100) : [],
       habitStacks: Array.isArray(p.meta?.habitStacks) ? p.meta.habitStacks.slice(0, 20) : [],
@@ -1061,6 +1140,7 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
       getCollection('goals').deleteMany({}),
       getCollection('reviews').deleteMany({}),
       getCollection('groceries').deleteMany({}),
+      getCollection('journal').deleteMany({}),
       getCollection('meta').deleteMany({})
     ]);
     await Promise.all([
@@ -1069,9 +1149,10 @@ app.post('/api/import', express.json({ limit: '2mb' }), async (req, res) => {
       goals.length ? getCollection('goals').insertMany(goals) : Promise.resolve(),
       reviews.length ? getCollection('reviews').insertMany(reviews) : Promise.resolve(),
       groceries.length ? getCollection('groceries').insertMany(groceries) : Promise.resolve(),
+      journal.length ? getCollection('journal').insertMany(journal) : Promise.resolve(),
       getCollection('meta').insertOne(meta)
     ]);
-    res.json({ ok: true, counts: { todos: todos.length, habits: habits.length, goals: goals.length, reviews: reviews.length, groceries: groceries.length } });
+    res.json({ ok: true, counts: { todos: todos.length, habits: habits.length, goals: goals.length, reviews: reviews.length, groceries: groceries.length, journal: journal.length } });
   } catch (err) {
     console.error('[BATCOMPUTER] POST /api/import failed:', err.message);
     res.status(500).json({ error: 'Failed to import backup.' });
@@ -1090,7 +1171,7 @@ app.post('/api/groceries/clear-checked', async (_req, res) => {
   }
 });
 
-const ID_PREFIX = { todos: 'todo', habits: 'habit', goals: 'goal', reviews: 'rev', groceries: 'groc' };
+const ID_PREFIX = { todos: 'todo', habits: 'habit', goals: 'goal', reviews: 'rev', groceries: 'groc', journal: 'jrn' };
 
 for (const name of Object.keys(VALIDATORS)) {
   app.post(`/api/${name}`, async (req, res) => {
