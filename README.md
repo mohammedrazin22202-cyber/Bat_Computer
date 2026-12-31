@@ -48,11 +48,11 @@ public/
    ```bash
    npm start
    ```
-4. Open `http://127.0.0.1:3000`.
+4. Open `http://127.0.0.1:219`.
 
 ## Scripts
 
-- `npm start` — start the Express server (`127.0.0.1:3000`)
+- `npm start` — start the Express server (`127.0.0.1:219`)
 - `npm run dev` — start with `node --watch`
 - `npm run verify` — ping MongoDB Atlas and list collections
 - `npm test` — run API validation, seed-guard, and CRUD round-trip tests

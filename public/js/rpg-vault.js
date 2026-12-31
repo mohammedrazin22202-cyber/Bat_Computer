@@ -75,8 +75,8 @@ export function renderBossFightView(state, esc, daysUntil) {
             <div class="flex items-center justify-between mono text-[10.5px] text-[var(--text-sec)]">
               <span>Remaining HP: <strong class="text-[var(--amber)]">${hpPct}%</strong> · Progress: <strong class="text-[var(--ok)]">${dmgPct}%</strong></span>
               <div class="flex items-center gap-1.5">
-                <button data-step-goal="${g.id}" data-delta="${target > 50 ? 5 : 1}" class="btn-primary px-3 py-1 text-[11px]">Strike (+${target > 50 ? 5 : 1} ${esc(g.unit || '')})</button>
-                <button data-edit-goal="${g.id}" class="btn-util px-2.5 py-1 text-[11px]">Details</button>
+                <button data-step-goal="${g.id}" data-delta="${target > 50 ? 5 : 1}" title="Deal progress damage to this goal" class="btn-primary px-3 py-1 text-[11px]">Strike (+${target > 50 ? 5 : 1} ${esc(g.unit || '')})</button>
+                <button data-edit-goal="${g.id}" title="Edit this goal’s target, deadline & notes" class="btn-util px-2.5 py-1 text-[11px]">Details</button>
               </div>
             </div>
           </article>
@@ -95,7 +95,7 @@ export function renderHabitStacksPanel(state, todayKey, esc, ICONS) {
           <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Domino Chains</p>
           <h3 class="display text-sm font-bold uppercase text-[var(--text)] flex items-center gap-2">Habit Stacks ${infoBtn('prog-stacks')}</h3>
         </div>
-        <button id="btn-add-stack" class="btn-secondary px-2.5 py-1 text-xs">+ Stack</button>
+        <button id="btn-add-stack" title="Create a new domino habit chain" class="btn-secondary px-2.5 py-1 text-xs">+ Stack</button>
       </div>
       ${infoBox('prog-stacks')}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -108,13 +108,13 @@ export function renderHabitStacksPanel(state, todayKey, esc, ICONS) {
                 <span class="text-xs font-semibold text-[var(--text)]">${esc(stk.name)}</span>
                 <div class="flex items-center gap-2">
                   <span class="chip" style="color:${doneN === steps.length && steps.length ? 'var(--ok)' : 'var(--amber)'};">${doneN}/${steps.length}</span>
-                  <button data-del-stack="${stk.id}" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
+                  <button data-del-stack="${stk.id}" title="Delete this habit stack" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
                 ${steps.map((s, idx) => {
                   const on = s.doneDate === todayKey;
-                  return `<button type="button" data-toggle-stack-step="${stk.id}" data-step-id="${s.id}" class="px-2.5 py-1 rounded text-[11px] font-medium border cursor-pointer transition ${on ? 'bg-[var(--amber)] border-[var(--amber)] text-[var(--ink-on-amber)]' : 'bg-[var(--card-soft)] border-[var(--line)] text-[var(--text-sec)] hover:border-[var(--amber-line)]'}">${on ? '✓ ' : ''}${esc(s.label)}</button>${idx < steps.length - 1 ? `<span class="mono text-[10px] text-[var(--text-dim)]">→</span>` : ''}`;
+                  return `<button type="button" data-toggle-stack-step="${stk.id}" data-step-id="${s.id}" title="Toggle this step complete for today" class="px-2.5 py-1 rounded text-[11px] font-medium border cursor-pointer transition ${on ? 'bg-[var(--amber)] border-[var(--amber)] text-[var(--ink-on-amber)]' : 'bg-[var(--card-soft)] border-[var(--line)] text-[var(--text-sec)] hover:border-[var(--amber-line)]'}">${on ? '✓ ' : ''}${esc(s.label)}</button>${idx < steps.length - 1 ? `<span class="mono text-[10px] text-[var(--text-dim)]">→</span>` : ''}`;
                 }).join('')}
               </div>
             </div>
@@ -155,10 +155,10 @@ export function renderVaultView(state, disc, todayKey, esc, ICONS) {
           <p class="mono text-[10px] text-[var(--text-dim)]">${sr.pct}% to ${esc(sr.nextRank)}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button id="btn-wrapped" class="btn-habit-go px-3.5 py-2 text-xs">Monthly Wrapped</button>
-          <button id="btn-casefile" class="btn-primary px-3.5 py-2 text-xs">2027 Case File (PDF)</button>
-          <button id="btn-backups-modal" class="btn-secondary px-3 py-2 text-xs">Backups</button>
-          <button id="btn-quickadd-info" class="btn-secondary px-3 py-2 text-xs">Phone API</button>
+          <button id="btn-wrapped" title="View printable monthly progress poster" class="btn-habit-go px-3.5 py-2 text-xs">Monthly Wrapped</button>
+          <button id="btn-casefile" title="Generate printable 2027 annual report (PDF)" class="btn-primary px-3.5 py-2 text-xs">2027 Case File (PDF)</button>
+          <button id="btn-backups-modal" title="Browse and restore automatic 30-day snapshots" class="btn-secondary px-3 py-2 text-xs">Backups</button>
+          <button id="btn-quickadd-info" title="Setup phone/CLI webhook for instant capture" class="btn-secondary px-3 py-2 text-xs">Phone API</button>
         </div>
       </section>
 
@@ -190,7 +190,7 @@ export function renderVaultView(state, disc, todayKey, esc, ICONS) {
               <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Future-Self Time Capsules</h3>
               <p class="mono text-[10px] text-[var(--text-dim)]">Sealed until unlock date arrives.</p>
             </div>
-            <button id="btn-add-capsule" class="btn-secondary px-2.5 py-1 text-xs">+ Seal Letter</button>
+            <button id="btn-add-capsule" title="Write a sealed letter locked until a future date" class="btn-secondary px-2.5 py-1 text-xs">+ Seal Letter</button>
           </div>
           <div class="space-y-2 max-h-[260px] overflow-y-auto scroll-thin">
             ${capsules.map((c) => {
@@ -201,7 +201,7 @@ export function renderVaultView(state, disc, todayKey, esc, ICONS) {
                     <span class="text-xs font-semibold text-[var(--text)]">${unlocked ? '🔓 ' : '🔒 '}${esc(c.title)}</span>
                     <div class="flex items-center gap-1.5">
                       <span class="mono text-[10px] ${unlocked ? 'text-[var(--ok)]' : 'text-[var(--amber)]'}">${unlocked ? 'Unlocked' : `Opens ${c.unlockDate}`}</span>
-                      <button data-del-capsule="${c.id}" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
+                      <button data-del-capsule="${c.id}" title="Delete this time capsule" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
                     </div>
                   </div>
                   <p class="text-xs ${unlocked ? 'text-[var(--text-sec)]' : 'text-[var(--text-dim)] select-none blur-[4px]'} leading-relaxed">${esc(c.body)}</p>
@@ -218,7 +218,7 @@ export function renderVaultView(state, disc, todayKey, esc, ICONS) {
               <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Decision Journal</h3>
               <p class="mono text-[10px] text-[var(--text-dim)]">${calPct !== null ? `Calibration: ${calPct}% right (${resolved.length} scored)` : 'Log predictions & score later'}</p>
             </div>
-            <button id="btn-add-decision" class="btn-secondary px-2.5 py-1 text-xs">+ Decision</button>
+            <button id="btn-add-decision" title="Log a decision with confidence % to calibrate later" class="btn-secondary px-2.5 py-1 text-xs">+ Decision</button>
           </div>
           <div class="space-y-2 max-h-[260px] overflow-y-auto scroll-thin">
             ${decisions.map((d) => `
@@ -228,12 +228,12 @@ export function renderVaultView(state, disc, todayKey, esc, ICONS) {
                     <p class="text-xs font-semibold text-[var(--text)]">${esc(d.decision)}</p>
                     <p class="mono text-[10px] text-[var(--text-dim)]">${d.date} · ${d.confidence}% conf${d.revisitDate ? ` · revisit ${d.revisitDate}` : ''}</p>
                   </div>
-                  <button data-del-decision="${d.id}" class="btn-icon btn-icon-danger p-0.5 shrink-0">${ICONS.x}</button>
+                  <button data-del-decision="${d.id}" title="Delete this decision record" class="btn-icon btn-icon-danger p-0.5 shrink-0">${ICONS.x}</button>
                 </div>
                 ${d.expected ? `<p class="text-[11px] text-[var(--text-sec)]">${esc(d.expected)}</p>` : ''}
                 <div class="flex items-center gap-1.5">
-                  <button data-score-dec="${d.id}" data-outcome="right" class="px-2 py-0.5 rounded text-[10px] mono border cursor-pointer ${d.outcome === 'right' ? 'bg-[var(--ok)]/20 border-[var(--ok)] text-[var(--ok)]' : 'border-[var(--line)] text-[var(--text-dim)]'}">Right</button>
-                  <button data-score-dec="${d.id}" data-outcome="wrong" class="px-2 py-0.5 rounded text-[10px] mono border cursor-pointer ${d.outcome === 'wrong' ? 'bg-[var(--crimson-soft)] border-[var(--crimson)] text-[var(--crimson)]' : 'border-[var(--line)] text-[var(--text-dim)]'}">Wrong</button>
+                  <button data-score-dec="${d.id}" data-outcome="right" title="Mark this decision as right" class="px-2 py-0.5 rounded text-[10px] mono border cursor-pointer ${d.outcome === 'right' ? 'bg-[var(--ok)]/20 border-[var(--ok)] text-[var(--ok)]' : 'border-[var(--line)] text-[var(--text-dim)]'}">Right</button>
+                  <button data-score-dec="${d.id}" data-outcome="wrong" title="Mark this decision as wrong" class="px-2 py-0.5 rounded text-[10px] mono border cursor-pointer ${d.outcome === 'wrong' ? 'bg-[var(--crimson-soft)] border-[var(--crimson)] text-[var(--crimson)]' : 'border-[var(--line)] text-[var(--text-dim)]'}">Wrong</button>
                 </div>
               </div>
             `).join('') || `<p class="mono text-xs text-[var(--text-dim)] py-4">Track big bets and verify whether your instincts were right 90 days later.</p>`}

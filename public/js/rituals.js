@@ -35,7 +35,7 @@ export function renderArchiveView(state, esc, ICONS) {
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <span class="mono text-[10.5px] text-[var(--text-dim)]">${esc(t.completedAt || '')}</span>
-                <button data-restore-archive="${t.id}" class="btn-util px-2 py-0.5 text-[10px]">Restore</button>
+                <button data-restore-archive="${t.id}" title="Restore this task back to active Tasks" class="btn-util px-2 py-0.5 text-[10px]">Restore</button>
               </div>
             </div>
           `).join('')}

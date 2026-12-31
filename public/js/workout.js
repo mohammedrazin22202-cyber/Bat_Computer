@@ -115,7 +115,7 @@ export function renderWorkoutLogger(state, esc, ICONS) {
           <span class="mono text-[9.5px] uppercase text-[var(--text-dim)]">Weight (kg)</span>
           <input name="weightKg" type="number" step="0.5" min="0" value="60" placeholder="kg" class="field w-full px-2 py-1.5 text-xs mono mt-0.5" />
         </label>
-        <button type="submit" class="btn-primary px-2.5 py-1.5 text-xs col-span-2 sm:col-span-2 h-[33px]">Log Lift</button>
+        <button type="submit" title="Save this exercise set/rep/weight entry & update muscle map" class="btn-primary px-2.5 py-1.5 text-xs col-span-2 sm:col-span-2 h-[33px]">Log Lift</button>
       </form>
 
       ${st.prs.length ? `
@@ -134,7 +134,7 @@ export function renderWorkoutLogger(state, esc, ICONS) {
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <span class="mono text-[11px] text-[var(--amber)]">${w.sets}×${w.reps} @ ${w.weightKg}kg</span>
-              <button data-del-workout="${w.id}" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
+              <button data-del-workout="${w.id}" title="Delete this workout entry" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
             </div>
           </div>
         `).join('') || `<p class="mono text-[11px] text-[var(--text-dim)] py-2">Log your first lift — the Body map lights up the muscle split you train.</p>`}

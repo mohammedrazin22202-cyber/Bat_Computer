@@ -7,7 +7,7 @@ const { MongoClient } = require('mongodb');
 const { buildSeedData } = require('./seedData');
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 219;
 const HOST = process.env.HOST || '127.0.0.1';
 const DB_NAME = process.env.MONGODB_DB_NAME || 'batcomputer_2027';
 

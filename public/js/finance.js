@@ -33,8 +33,8 @@ export function renderFinanceView(state, todayKey, esc, ICONS, svgRing) {
           <p class="text-xs text-[var(--text-muted)]">Monthly savings pace, impulse-spend check, and no-spend streak.</p>
         </div>
         <div class="flex items-center gap-2">
-          <button id="fin-nospend-btn" class="${fs.noSpendToday ? 'btn-habit-go' : 'btn-secondary'} px-3 py-1.5 text-xs">${fs.noSpendToday ? 'No-Spend Logged ✓' : 'Log No-Spend Day'}</button>
-          <button id="fin-target-btn" class="btn-secondary px-3 py-1.5 text-xs">Edit Target</button>
+          <button id="fin-nospend-btn" title="Toggle today as a zero-unnecessary-spending day" class="${fs.noSpendToday ? 'btn-habit-go' : 'btn-secondary'} px-3 py-1.5 text-xs">${fs.noSpendToday ? 'No-Spend Logged ✓' : 'Log No-Spend Day'}</button>
+          <button id="fin-target-btn" title="Set currency, monthly savings goal & current savings" class="btn-secondary px-3 py-1.5 text-xs">Edit Target</button>
         </div>
       </div>
 
@@ -73,7 +73,7 @@ export function renderFinanceView(state, todayKey, esc, ICONS, svgRing) {
           </div>
           <select name="category" class="field px-2.5 py-2 text-xs sm:col-span-2"><option>Food</option><option>Fitness</option><option>Gear</option><option>Transport</option><option>Fun</option><option>General</option></select>
           <label class="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md border border-[var(--line)] bg-[var(--card-soft)] text-xs text-[var(--text-sec)] sm:col-span-2 cursor-pointer hover:border-[var(--crimson-line)]"><input type="checkbox" name="impulse" /> Impulse</label>
-          <button type="submit" class="btn-primary px-3 py-2 text-xs sm:col-span-2">Log Spend</button>
+          <button type="submit" title="Record this expense" class="btn-primary px-3 py-2 text-xs sm:col-span-2">Log Spend</button>
         </form>
 
         <div class="space-y-1.5 max-h-[320px] overflow-y-auto scroll-thin">
@@ -87,7 +87,7 @@ export function renderFinanceView(state, todayKey, esc, ICONS, svgRing) {
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <span class="mono font-semibold text-[var(--amber)]">${esc(fs.currency)}${Number(ex.amount).toFixed(2)}</span>
-                <button data-del-expense="${ex.id}" class="btn-icon btn-icon-danger p-1">${ICONS.x}</button>
+                <button data-del-expense="${ex.id}" title="Delete this expense" class="btn-icon btn-icon-danger p-1">${ICONS.x}</button>
               </div>
             </div>
           `).join('') : `<p class="mono text-xs text-[var(--text-dim)] py-6 text-center">No expenses logged yet. Keep the streak clean.</p>`}

@@ -5,10 +5,10 @@ const STORAGE_KEY = 'batcomputer_info_open_v1';
 
 export const INFO_COPY = {
   'cmd-main': 'Your daily command hub. Press 1–5 to switch tabs, Ctrl+K for global search, and c to jump straight into Clear Your Head.',
-  'cmd-discipline': 'No-Zero Chain counts consecutive days with real logged habits (never fake credit). Click any of the 14 squares to edit or backfill that day. Click Login Streak for check-in history.',
+  'cmd-discipline': 'No-Zero Chain counts consecutive days with real logged habits (never fake credit). The 14-day green strip tracks your daily logins (brighter green = more visits) — click any square or Login Streak for full check-in history.',
   'cmd-clearhead': 'Type messy thoughts separated by commas and press Sort →. Supports times (6pm), durations (90m), recurrence (every weekday), priority (!high/!urgent), #goal tags, groceries (buy eggs), notes (idea: ...), and voice mic.',
   'cmd-focus': 'Pin your #1 task as Primary Objective. Starting the timer dims the rest of the app so you stay locked in; use Cockpit for full-screen focus with a distraction parking lot.',
-  'cmd-habits': 'Each row shows a 14-day dot matrix (gold = target hit). Toggle Floor Mode on low-energy days to use smaller minimum targets and keep your chain alive.',
+  'cmd-habits': 'Right-click any habit card to show or hide its 14-day dot matrix (gold = target hit, click a dot to edit that day). Toggle Floor Mode on low-energy days to use smaller minimum targets and keep your chain alive.',
   'cmd-holo': 'Interactive 3D Bat emblem & living Gotham skyline. Drag to orbit, scroll to zoom. Right-click anywhere on this card for Emblem / Gotham / Stats, Reset View, and Fullscreen.',
   'cmd-vitals': 'Hydration glass syncs directly with your Water habit. Click any 7-Day Sleep bar to edit hours. One Line a Day autosaves after you stop typing.',
   'cmd-consistency': '12-week habit heatmap — click any square to log or edit that day. Right-click anywhere on this card for Export JSON, Import JSON, Full Year view, or Start Fresh.',

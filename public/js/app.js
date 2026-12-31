@@ -39,7 +39,7 @@ import {
 } from './journal.js';
 import { infoBtn, infoBox, toggleInfoInPlace, setAllInfoOpen } from './info-tabs.js';
 
-// Single delegated click listener — toggles ANY mini info tab in 0ms without re-rendering!
+// Single delegated click listener — toggles ANY mini info tab or weekly priorities in 0ms without re-rendering!
 document.addEventListener('click', (e) => {
   const prioBtn = e.target.closest?.('[data-toggle-weekly-prio]');
   if (prioBtn) {
@@ -58,6 +58,62 @@ document.addEventListener('click', (e) => {
   e.stopPropagation();
   toggleInfoInPlace(btn.dataset.infoToggle);
 });
+
+// Global instant floating tooltip (#tip) for EVERY [data-tip] and interactive [title] button/dot app-wide
+(() => {
+  let activeTipEl = null;
+  const TIP_SEL = '[data-tip], button[title], a[title], input[title], select[title], .habit-dot[title], .water-dot[title], .info-toggle[title], .score-ring-wrap[title], .chip[title]';
+  const showTip = (el, clientX, clientY) => {
+    const tip = document.getElementById('tip');
+    if (!tip || !el) return;
+    if (el.hasAttribute('title')) {
+      el.dataset.tipOrig = el.getAttribute('title') || '';
+      el.removeAttribute('title');
+    }
+    const text = el.dataset.tip || el.dataset.tipOrig || '';
+    if (!text) return;
+    activeTipEl = el;
+    tip.textContent = text;
+    tip.classList.remove('hidden');
+    const r = tip.getBoundingClientRect();
+    const br = el.getBoundingClientRect();
+    const x = clientX != null ? clientX + 12 : br.left + br.width / 2 - r.width / 2;
+    const y = clientY != null ? clientY - r.height - 12 : br.top - r.height - 8;
+    tip.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 10, x))}px`;
+    tip.style.top = `${Math.max(8, y < 8 ? br.bottom + 8 : y)}px`;
+  };
+  const hideTip = () => {
+    if (activeTipEl && activeTipEl.dataset.tipOrig !== undefined && !activeTipEl.hasAttribute('title')) {
+      activeTipEl.setAttribute('title', activeTipEl.dataset.tipOrig);
+      delete activeTipEl.dataset.tipOrig;
+    }
+    activeTipEl = null;
+    document.getElementById('tip')?.classList.add('hidden');
+  };
+  document.addEventListener('pointerover', (e) => {
+    const el = e.target.closest?.(TIP_SEL);
+    if (!el) return;
+    if (el === activeTipEl) return;
+    hideTip();
+    showTip(el, e.clientX, e.clientY);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!activeTipEl) return;
+    const tip = document.getElementById('tip');
+    if (!tip || tip.classList.contains('hidden')) return;
+    const r = tip.getBoundingClientRect();
+    const x = Math.max(8, Math.min(window.innerWidth - r.width - 10, e.clientX + 12));
+    const y = e.clientY - r.height - 12;
+    tip.style.left = `${x}px`;
+    tip.style.top = `${Math.max(8, y < 8 ? e.clientY + 18 : y)}px`;
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!activeTipEl) return;
+    if (!e.relatedTarget || !activeTipEl.contains(e.relatedTarget)) hideTip();
+  });
+  document.addEventListener('pointerdown', hideTip);
+  window.addEventListener('scroll', hideTip, { passive: true, capture: true });
+})();
 
 const tasbihState = { presetId: 'subhan', count: 0 };
 let cachedPrayerTimings = null;
@@ -87,7 +143,6 @@ function applyAccent(preset) {
 }
 applyAccent(localStorage.getItem(ACCENT_KEY) || 'gold');
 
-let quoteOffset = 0;
 let lastQuoteHour = Math.floor(Date.now() / 3_600_000);
 let lastDateKey = isoDate(new Date());
 setInterval(() => {
@@ -118,16 +173,9 @@ setInterval(() => {
   const curHour = Math.floor(Date.now() / 3_600_000);
   if (curHour !== lastQuoteHour) {
     lastQuoteHour = curHour;
-    quoteOffset = 0;
+    const qt = document.getElementById('hourly-quote-text');
+    if (qt) qt.textContent = `“${getHourlyQuote(0).text}”`;
   }
-  const q = getHourlyQuote(quoteOffset);
-  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
-  const qt = document.getElementById('hourly-quote-text');
-  const qs = document.getElementById('hourly-quote-src');
-  const qm = document.getElementById('hourly-quote-meta');
-  if (qt) qt.textContent = `“${q.text}”`;
-  if (qs) qs.textContent = `— ${cleanSrc}`;
-  if (qm) qm.textContent = `#${q.index}/${q.total} · ${q.minsLeft}m`;
 }, 60_000);
 
 window.addEventListener('beforeunload', (e) => {
@@ -164,8 +212,6 @@ function playBootIntro(force = false) {
   ov?.addEventListener('click', dismiss);
   setTimeout(() => { if (document.getElementById('boot-overlay') === ov) root.innerHTML = ''; }, 2750);
 }
-
-const THEME_KEY = 'batcomputer_2027_theme';
 
 let state = buildSeedData();
 let syncInfo = { status: 'local', label: 'Local mode', pending: 0 };
@@ -224,7 +270,32 @@ let tasksMode = 'tasks'; // 'tasks' | 'schedule' | 'calendar'
 let progressMode = 'habits'; // 'habits' | 'goals' | 'review' | 'notes' | 'insights' | 'year'
 let scheduleDate = isoDate(new Date());
 let scheduleView = 'week'; // 'day' | 'week'
-let goalsView = 'cards'; // 'cards' | 'map'
+let goalsView = 'cards'; // 'cards' | 'map' | 'boss'
+let goalsHorizon = 'all'; // 'all' | 'today' | 'week' | 'month' | 'year'
+
+function goalHorizonInfo(deadline) {
+  if (!deadline) return { key: 'year', label: 'No deadline', color: 'var(--text-dim)' };
+  const dLeft = daysUntil(deadline);
+  if (dLeft < 0) return { key: 'today', label: `${Math.abs(dLeft)}d overdue`, color: 'var(--crimson)' };
+  if (dLeft === 0) return { key: 'today', label: 'Due Today', color: 'var(--crimson)' };
+  if (dLeft <= 7) return { key: 'week', label: dLeft === 1 ? 'Due Tomorrow' : `This Week (${dLeft}d)`, color: 'var(--amber)' };
+  if (dLeft <= 31) return { key: 'month', label: `This Month (${dLeft}d)`, color: '#38bdf8' };
+  return { key: 'year', label: 'Long-term', color: 'var(--text-dim)' };
+}
+
+function horizonDate(preset) {
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (preset === 'today') return isoDate(base);
+  if (preset === 'week') {
+    const mon = getMonday(base);
+    return isoDate(addDays(mon, 6));
+  }
+  if (preset === 'month') {
+    return isoDate(new Date(base.getFullYear(), base.getMonth() + 1, 0));
+  }
+  return `${Math.max(2027, base.getFullYear())}-12-31`;
+}
 let heatmapYear = new Date().getFullYear() >= 2027 ? new Date().getFullYear() : 2027;
 let lastSortSummary = '';
 let dragBlockInfo = null;
@@ -856,15 +927,6 @@ function syncPillInner() {
   return `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${dot};"></span><span>${esc(text)}</span>`;
 }
 
-function applyTheme(t) {
-  document.documentElement.setAttribute('data-theme', t);
-  try { localStorage.setItem(THEME_KEY, t); } catch (_) {}
-}
-function toggleTheme() {
-  applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark');
-  render();
-}
-
 function priorityPill(p) {
   if (p === 'critical') return `<span class="chip" style="background:var(--crimson-soft);color:var(--crimson);border-color:var(--crimson-line);">Urgent</span>`;
   if (p === 'high') return `<span class="chip" style="background:var(--amber-soft);color:var(--amber);border-color:var(--amber-line);">High</span>`;
@@ -876,18 +938,17 @@ let railCollapsed = localStorage.getItem('batcomputer_rail_collapsed') === '1';
 // ---------- Clean 5-Tab Navigation: Desktop Left Rail + Zero-Scroll Mobile Dock ----------
 function renderHeader() {
   const st = computeStats();
-  const theme = document.documentElement.getAttribute('data-theme') || 'dark';
   const openTodos = state.todos.filter((t) => !t.completed).length;
   const openGroc = state.groceries.filter((g) => !g.checked).length;
   const jrnCount = Array.isArray(state.journal) ? state.journal.length : 0;
 
   const navItems = [
-    { id: 'overview', num: '01', label: 'Command', short: 'Home', icon: ICONS.overview, count: `${st.overall}%` },
-    { id: 'physique', num: '02', label: 'Body', short: 'Body', icon: ICONS.physique },
-    { id: 'tasks', num: '03', label: 'Tasks', short: 'Tasks', icon: ICONS.today, count: openTodos || '' },
-    { id: 'progress', num: '04', label: 'Progress', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%` },
-    { id: 'journal', num: '05', label: 'Journal', short: 'Journal', icon: ICONS.journal, count: jrnCount || '' },
-    { id: 'groceries', num: '06', label: 'List', short: 'List', icon: ICONS.groceries, count: openGroc || '' }
+    { id: 'overview', num: '01', label: 'Command', short: 'Home', icon: ICONS.overview, count: `${st.overall}%`, tip: 'Command Center (1) — daily overview, focus & vitals' },
+    { id: 'physique', num: '02', label: 'Body', short: 'Body', icon: ICONS.physique, tip: 'Body (2) — muscle map, workouts & food/calories' },
+    { id: 'tasks', num: '03', label: 'Tasks', short: 'Tasks', icon: ICONS.today, count: openTodos || '', tip: 'Tasks (3) — list, Kanban board, schedule & calendar' },
+    { id: 'progress', num: '04', label: 'Progress', short: 'Goals', icon: ICONS.goals, count: `${st.goalPct}%`, tip: 'Progress (4) — habits, goals, review, insights, deen & protocols' },
+    { id: 'journal', num: '05', label: 'Journal', short: 'Journal', icon: ICONS.journal, count: jrnCount || '', tip: 'Journal (5) — private long-form entries, templates & prompts' },
+    { id: 'groceries', num: '06', label: 'List', short: 'List', icon: ICONS.groceries, count: openGroc || '', tip: 'List (6) — shopping & groceries by aisle' }
   ];
 
   const isActive = (id) => {
@@ -899,7 +960,7 @@ function renderHeader() {
   return `
     <aside class="cmd-rail ${railCollapsed ? 'collapsed' : ''}" aria-label="Main navigation">
       <div class="space-y-7">
-        <button data-tab="overview" class="rail-brand flex items-center gap-3 w-full text-left cursor-pointer px-1">
+        <button id="rail-bat-brand" data-tab="overview" title="Click for Command Center · Right-click for tools, Accent & SOS" class="rail-brand flex items-center gap-3 w-full text-left cursor-pointer px-1">
           <div class="w-10 h-9 shrink-0 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">
             ${ICONS.bat}
           </div>
@@ -914,7 +975,7 @@ function renderHeader() {
 
         <nav class="space-y-1.5">
           ${navItems.map((t) => `
-            <button data-tab="${t.id}" class="rail-item ${isActive(t.id) ? 'active' : ''}" title="${t.label}">
+            <button data-tab="${t.id}" class="rail-item ${isActive(t.id) ? 'active' : ''}" title="${esc(t.tip || t.label)}">
               <span class="rail-num">${t.num}</span>
               <span class="rail-icon shrink-0">${t.icon}</span>
               <span class="rail-label">${t.label}</span>
@@ -925,42 +986,12 @@ function renderHeader() {
       </div>
 
       <div class="space-y-2 pt-3 border-t border-[var(--line)]">
-        <button id="btn-cmd" class="btn-secondary w-full px-2.5 py-2 text-xs ${railCollapsed ? 'justify-center' : 'justify-between'} gap-2" title="Search everything (${CMD_KEY})">
-          <span class="flex items-center gap-2">${ICONS.search}<span class="rail-label">Search</span></span>
-          <kbd class="rail-meta mono text-[10px] text-[var(--text-dim)]">${CMD_KEY}</kbd>
-        </button>
-
-        <div class="rail-pair grid grid-cols-2 gap-1.5">
-          <button id="btn-rain" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${mixer.active || caveAudio.active ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Open 4-Channel Ambience Mixer">
-            ${ICONS.rain}
-            <span class="rail-label">${mixer.active ? 'Mix On' : 'Audio'}</span>
-          </button>
-          <button id="btn-focus" class="btn-secondary px-2 py-1.5 text-[11px] justify-center gap-1.5 ${focus.running ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="Focus timer">
-            ${ICONS.timer}
-            <span class="rail-label mono">${focus.running ? formatTimer(focus.remainingSec) : 'Timer'}</span>
-          </button>
-        </div>
-
-        <button id="btn-sos" class="btn-danger w-full px-2.5 py-1.5 text-[11px] justify-center gap-1.5" title="Break Glass Impulse Shield (60s urge-surf)">
-          <span>Break Glass · SOS</span>
-        </button>
-
-        <div class="rail-meta flex items-center justify-between gap-1 px-1 pt-0.5">
-          <span class="mono text-[9.5px] text-[var(--text-dim)] uppercase tracking-wider">Accent</span>
-          <div class="flex items-center gap-1.5">
-            ${[['gold', '#f4c430', 'Gotham Gold'], ['cyan', '#38bdf8', 'Arkham Cyan'], ['crimson', '#f43f5e', 'Beyond Crimson'], ['silver', '#cbd5e1', 'Stealth Silver']].map(([id, hex, lbl]) => `
-              <button type="button" data-accent-pick="${id}" title="${lbl}" class="w-3.5 h-3.5 rounded-full border cursor-pointer transition hover:scale-110 ${(document.documentElement.getAttribute('data-accent') || 'gold') === id ? 'ring-1 ring-white scale-110' : 'border-white/20 opacity-70'}" style="background:${hex};"></button>
-            `).join('')}
-          </div>
-        </div>
-
         <div class="flex items-center justify-between gap-1 pt-1">
           <button id="sync-pill" class="rail-meta px-1.5 py-1 text-[10.5px] mono flex items-center gap-1.5 text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer rounded" title="Click to retry sync">
             ${syncPillInner()}
           </button>
           <div class="flex items-center ${railCollapsed ? 'mx-auto flex-col' : ''}">
             <button id="btn-undo" class="btn-icon" title="Undo (Ctrl+Z)" ${undoStack.length === 0 ? 'style="opacity:0.35"' : ''}>${ICONS.undo}</button>
-            <button id="btn-theme" class="btn-icon" title="Switch theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
             <button id="btn-rail-toggle" class="btn-icon" title="${railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${railCollapsed ? ICONS.next : ICONS.prev}</button>
           </div>
         </div>
@@ -976,7 +1007,6 @@ function renderHeader() {
       <div class="flex items-center gap-1">
         <button id="btn-cmd-m" class="btn-icon p-1.5" aria-label="Search">${ICONS.search}</button>
         <button id="btn-focus-m" class="btn-icon p-1.5" aria-label="Timer">${ICONS.timer}</button>
-        <button id="btn-theme-m" class="btn-icon p-1.5" aria-label="Theme">${theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
       </div>
     </div>
 
@@ -1005,8 +1035,7 @@ function renderOverview() {
   const latestRev = [...state.reviews].sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''))[0];
   const vuln = computeVulnerabilities();
   const nn = getNonNegotiable();
-  const q = getHourlyQuote(quoteOffset);
-  const cleanSrc = /^(The Cave|Training Log|Gotham Ethos|After-Action|The Code)$/i.test(q.source) ? 'Daily Discipline' : q.source;
+  const q = getHourlyQuote(0);
   const rules = state.meta?.contingencies || [];
 
   const today = new Date();
@@ -1061,9 +1090,6 @@ function renderOverview() {
         <div class="flex flex-wrap items-center justify-between gap-2 px-1 mono text-[10.5px] text-[var(--text-sec)]">
           <span>${esc(tn.greeting())} · <strong class="text-[var(--amber)]">${mm.saturdays} Saturdays left</strong> in 2027 · ${mm.pctLeft}% ahead</span>
           <div class="flex items-center gap-2 flex-wrap">
-            <div class="mode-bar">
-              ${['batman', 'alfred', 'minimal'].map((t) => `<button type="button" data-tone-pick="${t}" class="btn-mode capitalize ${tonePreset === t ? 'active' : ''}">${t}</button>`).join('')}
-            </div>
             <button type="button" id="btn-goto-deen" class="btn-util px-2.5 py-1 text-[10.5px] text-emerald-300" title="Deen & Reflection (Salah, Quran, Tasbih)">Deen</button>
             <button type="button" id="btn-goto-protocols" class="btn-util px-2.5 py-1 text-[10.5px] text-[var(--amber)]" title="Contingency Protocols (automated overrides)">Protocols</button>
             <button type="button" id="btn-speak-brief" class="btn-util px-2.5 py-1 text-[10.5px]" title="Spoken Morning Briefing (Alt+B)">Speak</button>
@@ -1083,7 +1109,6 @@ function renderOverview() {
             <p class="display text-xl font-bold leading-tight whitespace-nowrap ${vuln.cutoff.passed ? 'text-[var(--crimson)]' : 'text-[var(--text)]'}">${esc(vuln.cutoff.label)}</p>
           </div>
           <button id="btn-briefing" class="btn-secondary px-2.5 py-1.5" title="Guided 90s Morning Briefing or Evening Debrief">${new Date().getHours() >= 19 ? 'Evening Debrief' : 'Morning Brief'}</button>
-          <button id="btn-alerts" class="${state.meta?.remindersEnabled ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5" title="Toggle opt-in browser reminders">${state.meta?.remindersEnabled ? 'Alerts On' : 'Alerts'}</button>
           <button id="btn-audit" class="btn-danger px-3 py-1.5" title="End-of-day audit: verifies today's completed habits & logs reasons">Nightly Verdict</button>
         </div>
       </div>
@@ -1108,42 +1133,31 @@ function renderOverview() {
           </button>
           <div class="flex flex-col gap-1">
             <div class="flex items-center gap-1">
-              ${disc.ribbon.map((d) => {
-                const bg = d.status === 'kept' ? 'var(--amber)' : d.status === 'floor' ? 'rgba(244,196,48,0.42)' : 'rgba(229,83,83,0.45)';
-                return `<button type="button" data-open-day="${d.key}" class="w-3.5 h-4 rounded-[4px] cursor-pointer transition hover:scale-110 ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}" style="background:${bg};" data-tip="${esc(`${d.label}: ${d.status.toUpperCase()}${d.reason ? ` — ${d.reason}` : ''} (click to edit)`)}"></button>`;
+              ${loginStats.days30.slice(-14).map((d) => {
+                const cnt = d.entry ? Number(d.entry.count || 1) : 0;
+                const bg = cnt >= 3 ? 'var(--ok)' : cnt > 0 ? 'rgba(74,222,128,0.52)' : 'rgba(255,255,255,0.08)';
+                const tipTxt = d.entry
+                  ? `${d.label}: ${cnt} login${cnt === 1 ? '' : 's'} · first ${fmtLoginTime(d.entry.firstAt)} (click for history)`
+                  : `${d.label}: No login recorded (click for history)`;
+                return `<button type="button" data-open-login-log class="w-3.5 h-4 rounded-[4px] border border-[var(--line-soft)] cursor-pointer transition hover:scale-110 ${d.isToday ? 'ring-1 ring-[var(--text)]' : ''}" style="background:${bg};" data-tip="${esc(tipTxt)}" aria-label="${esc(tipTxt)}"></button>`;
               }).join('')}
             </div>
-            <div class="flex justify-between mono text-[9px] text-[var(--text-dim)]">
+            <div class="flex justify-between gap-2 mono text-[9px] text-[var(--text-dim)]">
               <span>13d ago</span>
-              <span>Click any day to log</span>
+              <span>${loginStats.days30.slice(-14).filter((d) => d.entry).length}/14 logged · ${loginStats.totalDays}d total</span>
               <span>Today</span>
             </div>
           </div>
         </div>
         <div class="flex items-center gap-2.5">
-          <span class="chip" style="color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${disc.todayStatus === 'kept' ? 'Today Kept' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'Open Today'}</span>
-          <button id="btn-pact" class="btn-secondary px-3 py-1.5" style="${disc.pact ? '' : 'border-color:var(--amber-line);color:var(--amber);'}">${disc.pact ? 'Edit Pact' : 'Sign Pact'}</button>
+          <span class="chip" data-tip="${disc.todayStatus === 'kept' ? 'Today’s minimum habit target is complete' : disc.todayStatus === 'floor' ? 'Saved using Floor Mode minimum target' : 'Log at least one habit today to keep your No-Zero Chain alive'}" style="color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber)' : 'var(--crimson)'};border-color:${disc.todayStatus === 'kept' ? 'var(--ok)' : disc.todayStatus === 'floor' ? 'var(--amber-line)' : 'var(--crimson-line)'};">${disc.todayStatus === 'kept' ? 'Today Kept' : disc.todayStatus === 'floor' ? 'Floor Saved' : 'Open Today'}</span>
+          <button id="btn-pact" class="btn-secondary px-3 py-1.5" title="Commit to today’s #1 task with a deadline and a 5-minute fallback plan" style="${disc.pact ? '' : 'border-color:var(--amber-line);color:var(--amber);'}">${disc.pact ? 'Edit Pact' : 'Sign Pact'}</button>
           ${infoBtn('cmd-discipline')}
         </div>
       </section>
       ${infoBox('cmd-discipline')}
 
-      <!-- CLEAR YOUR HEAD Brain-Dump Auto-Sorter w/ Live Preview (Feature #6) -->
-      <div class="space-y-1.5">
-        <form id="form-clear-head" class="clear-head-bar">
-          <span class="mono text-[10px] uppercase tracking-[0.14em] text-[var(--amber)] shrink-0 hidden sm:inline">Clear Your Head</span>
-          <span class="h-4 w-px bg-[var(--line)] hidden sm:inline shrink-0"></span>
-          <input id="clear-head-input" placeholder="e.g. gym 6pm 90m, buy eggs, idea: dark UI, ship API every weekday !high #app" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none py-1.5" autocomplete="off" />
-          <button type="button" id="btn-voice-mic" class="btn-icon mic-btn shrink-0" title="Speak to Alfred (Voice Capture)" aria-label="Voice capture"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
-          <button type="submit" class="btn-primary px-3.5 py-1.5 text-xs shrink-0">Sort →</button>
-          ${infoBtn('cmd-clearhead')}
-        </form>
-        ${infoBox('cmd-clearhead')}
-        <div id="sort-preview-row" class="sort-preview-row hidden"></div>
-        ${lastSortSummary ? `<div class="mono text-[11px] text-[var(--ok)] px-1 flex items-center justify-between gap-2"><span>${esc(lastSortSummary)}</span><button type="button" id="btn-dismiss-sort" class="text-[var(--text-dim)] hover:text-[var(--text)] cursor-pointer">×</button></div>` : ''}
-      </div>
-
-      <!-- ABOVE THE FOLD: 8-col Work Surface + 4-col Compact Bat Emblem (fits ALL 4 habits cleanly!) -->
+      <!-- ABOVE THE FOLD: 8-col Work Surface + 4-col Compact Bat Emblem (Clear Your Head moved to Bat Logo right-click menu!) -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <section class="lg:col-span-8 panel p-4 space-y-3 overflow-hidden">
           <div class="flex items-center justify-between gap-2">
@@ -1151,9 +1165,9 @@ function renderOverview() {
             <div class="flex items-center gap-3">
               ${(() => {
                 const overdueN = state.todos.filter((t) => !t.completed && t.dueDate && t.dueDate < todayKey).length;
-                return overdueN > 0 ? `<button id="btn-triage-overdue" class="btn-rescue px-2.5 py-0.5 text-[10.5px]">Triage ${overdueN} Overdue</button>` : '';
+                return overdueN > 0 ? `<button id="btn-triage-overdue" class="btn-rescue px-2.5 py-0.5 text-[10.5px]" title="Quickly reschedule, complete, or drop overdue tasks">Triage ${overdueN} Overdue</button>` : '';
               })()}
-              <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">All tasks${futureCount ? ` (+${futureCount} later)` : ''} →</button>
+              <button data-tab="tasks" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer" title="Open full Tasks list, Kanban board, Schedule & Calendar">All tasks${futureCount ? ` (+${futureCount} later)` : ''} →</button>
             </div>
           </div>
           ${infoBox('cmd-focus')}
@@ -1168,7 +1182,7 @@ function renderOverview() {
                   ${disc.pact && (!disc.pact.taskId || disc.pact.taskId === nn.id) ? `<p class="mono text-[10.5px] text-[var(--text-sec)] mt-0.5">Pact signed · by ${esc(disc.pact.deadline)} · fallback: ${esc(disc.pact.fallback)}</p>` : ''}
                 </div>
               </div>
-              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-3.5 py-2 shrink-0 self-start sm:self-center">Start Focus</button>` : `<span class="chip" style="color:var(--ok);border-color:var(--ok);">Done</span>`}
+              ${!nn.completed ? `<button data-focus-todo="${nn.id}" class="btn-primary px-3.5 py-2 shrink-0 self-start sm:self-center" title="Start focus timer on this task and dim distracting UI">Start Focus</button>` : `<span class="chip" style="color:var(--ok);border-color:var(--ok);">Done</span>`}
             </div>
           ` : ''}
 
@@ -1189,14 +1203,16 @@ function renderOverview() {
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">Today’s Habits (${st.habitPct}% last 7d) ${infoBtn('cmd-habits')}${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
               <div class="flex items-center gap-2 flex-wrap">
-                ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]">Save ${esc(r.habit.name)}</button>`).join('')}
-                <button id="btn-floor-mode" class="btn-util px-2 py-0.5 text-[10.5px] ${disc.floorMode ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
-                <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Weekly grid →</button>
+                ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]" title="Log smaller minimum target to prevent two misses in a row">Save ${esc(r.habit.name)}</button>`).join('')}
+                <button id="btn-floor-mode" class="btn-util px-2 py-0.5 text-[10.5px] ${disc.floorMode ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="${disc.floorMode ? 'Switch back to full daily habit targets' : 'Low-energy day mode: lower today’s targets to protect your streak'}">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
+                <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer" title="Open weekly habit matrix and streak history">Weekly grid →</button>
               </div>
             </div>
             ${infoBox('cmd-habits')}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              ${state.habits.map((h) => {
+              ${(() => {
+                const showHabitDots = (() => { try { return localStorage.getItem('batcomputer_habit_dots_open') === '1'; } catch { return false; } })();
+                return state.habits.map((h) => {
                 const val = Number((h.logs || {})[todayKey] || 0);
                 const fl = habitFloor(h);
                 const fullTarget = Number(h.target || 1);
@@ -1209,22 +1225,30 @@ function renderOverview() {
                 const cta = done ? (val >= fullTarget ? 'Done' : 'Floor') : (disc.floorMode ? fl.label : isSleep ? `Log ${target}h` : isRead ? '+10p' : h.unit === 'session' ? 'Log' : `+${delta}${h.unit === 'L' ? 'L' : ''}`);
                 const dots14 = [];
                 for (let o = -13; o <= 0; o++) {
-                  const dk = isoDate(addDays(base, o));
+                  const dt = addDays(base, o);
+                  const dk = isoDate(dt);
                   const dv = Number((h.logs || {})[dk] || 0);
-                  dots14.push(`<span class="habit-dot ${dv >= fullTarget ? 'on' : dv > 0 ? 'partial' : ''}" title="${dk}: ${dv}/${fullTarget}"></span>`);
+                  const statusTxt = dv >= fullTarget ? 'Hit ✓' : dv > 0 ? 'Partial' : 'Not logged';
+                  dots14.push(`<button type="button" data-open-day="${dk}" class="habit-dot cursor-pointer ${dv >= fullTarget ? 'on' : dv > 0 ? 'partial' : ''}" data-tip="${esc(`${formatShortDate(dt)} · ${h.name}: ${dv}/${fullTarget} ${h.unit} (${statusTxt}) — click to edit`)}" aria-label="${esc(`${formatShortDate(dt)} ${h.name} ${statusTxt}`)}"></button>`);
                 }
-                return `<div class="panel-interactive px-3 py-2 flex items-center justify-between gap-2">
+                const ctaTip = done
+                  ? `${h.name} target already hit today`
+                  : (disc.floorMode
+                      ? `Log Floor Mode minimum (${fl.label}) for ${h.name}`
+                      : `Add +${delta} ${h.unit} to today’s ${h.name} log`);
+                return `<div data-habit-card="${h.id}" class="panel-interactive px-3 py-2 flex items-center justify-between gap-2" title="Right-click for 14-day dots & options">
                   <div class="min-w-0">
                     <p class="text-xs font-semibold text-[var(--text)]">${esc(h.name)}</p>
                     <p class="mono text-[10.5px] ${done ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}">${val} / ${target} ${esc(h.unit)}</p>
-                    <div class="flex items-center gap-[2px] mt-1">${dots14.join('')}</div>
+                    <div class="habit-dots-row ${showHabitDots ? '' : 'hidden'} flex items-center gap-[2px] mt-1">${dots14.join('')}<span class="mono text-[8.5px] text-[var(--text-dim)] ml-1.5 opacity-75">14d</span></div>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    ${val > 0 ? `<button data-step-habit="${h.id}" data-delta="${-minusDelta}" class="btn-icon w-6 h-6 text-xs mono" title="Undo step" aria-label="Subtract ${esc(h.name)}">−</button>` : ''}
-                    <button ${done ? 'disabled' : (disc.floorMode ? `data-floor-habit="${h.id}"` : `data-step-habit="${h.id}" data-delta="${delta}"`)} class="${done ? 'btn-util opacity-60 cursor-default' : 'btn-habit-go'} px-3 py-1 text-[11px]">${cta}</button>
+                    ${val > 0 ? `<button data-step-habit="${h.id}" data-delta="${-minusDelta}" class="btn-icon w-6 h-6 text-xs mono" title="Subtract ${minusDelta} ${esc(h.unit)} from ${esc(h.name)}" aria-label="Subtract ${esc(h.name)}">−</button>` : ''}
+                    <button ${done ? 'disabled' : (disc.floorMode ? `data-floor-habit="${h.id}"` : `data-step-habit="${h.id}" data-delta="${delta}"`)} title="${esc(ctaTip)}" class="${done ? 'btn-util opacity-60 cursor-default' : 'btn-habit-go'} px-3 py-1 text-[11px]">${cta}</button>
                   </div>
                 </div>`;
-              }).join('')}
+              }).join('');
+              })()}
             </div>
           </div>
         </section>
@@ -1239,15 +1263,8 @@ function renderOverview() {
           <div class="${holoFullscreen ? 'hidden' : ''} px-4 py-3 border-t border-[var(--line-soft)] flex items-start justify-between gap-2">
             <div class="min-w-0">
               <p id="hourly-quote-text" class="text-xs text-[var(--text-sec)] leading-relaxed">“${esc(q.text)}”</p>
-              <p class="mono text-[10px] text-[var(--text-dim)] mt-1">
-                <span id="hourly-quote-src">— ${esc(cleanSrc)}</span>
-                <span class="mx-1 opacity-50">·</span>
-                <span id="hourly-quote-meta">#${q.index}/${q.total} · ${q.minsLeft}m</span>
-              </p>
             </div>
             <div class="flex items-center shrink-0">
-              <button id="q-prev" class="btn-icon" aria-label="Previous quote">${ICONS.prev}</button>
-              <button id="q-next" class="btn-icon" aria-label="Next quote">${ICONS.next}</button>
               ${infoBtn('cmd-holo')}
             </div>
           </div>
@@ -1286,8 +1303,8 @@ function renderOverview() {
                 </div>
                 <div class="flex items-center gap-1.5">${wDots.map((on) => `<span class="water-dot ${on ? 'on' : ''}"></span>`).join('')}</div>
                 <div class="flex items-center gap-1.5 pt-0.5">
-                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${-(wHabit.step || 0.5)}"` : 'disabled'} class="btn-util px-2.5 py-1 text-xs mono">−</button>
-                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${wHabit.step || 0.5}"` : 'disabled'} class="btn-habit-go px-3 py-1 text-xs mono flex-1">+${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')}</button>
+                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${-(wHabit.step || 0.5)}"` : 'disabled'} title="Subtract ${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')} from today’s water log" class="btn-util px-2.5 py-1 text-xs mono">−</button>
+                  <button ${wHabit ? `data-step-habit="${wHabit.id}" data-delta="${wHabit.step || 0.5}"` : 'disabled'} title="Log +${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')} water today" class="btn-habit-go px-3 py-1 text-xs mono flex-1">+${wHabit?.step || 0.5}${esc(wHabit?.unit || 'L')}</button>
                 </div>
                 ${infoBox('cmd-vitals')}
               </div>
@@ -1315,13 +1332,13 @@ function renderOverview() {
                 <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">One Line a Day</span>
                 <div class="flex items-center gap-2">
                   <span id="one-line-status" class="mono text-[9.5px] text-[var(--text-dim)]">${curLine ? 'Saved' : '5s log'}</span>
-                  <button type="button" data-tab="journal" class="mono text-[10px] text-[var(--amber)] hover:underline cursor-pointer">Journal →</button>
+                  <button type="button" data-tab="journal" class="mono text-[10px] text-[var(--amber)] hover:underline cursor-pointer" title="Open full private Journal (shortcut: 5)">Journal →</button>
                 </div>
               </div>
               <input id="one-line-input" value="${esc(curLine)}" maxlength="300" placeholder="One honest sentence about today..." class="field w-full px-3 py-1.5 text-xs" />
               <div class="flex items-center gap-1 flex-wrap">
-                ${[['locked', 'Locked In'], ['sharp', 'Sharp'], ['steady', 'Steady'], ['tired', 'Tired'], ['low', 'Low']].map(([id, lbl]) => `
-                  <button type="button" data-mood="${id}" class="mood-btn ${curMood === id ? 'on' : ''}">${lbl}</button>
+                ${[['locked', 'Locked In', 'Deep focus, high execution'], ['sharp', 'Sharp', 'Clear mind and steady energy'], ['steady', 'Steady', 'Normal, solid baseline day'], ['tired', 'Tired', 'Low energy — prioritize recovery'], ['low', 'Low', 'Heavy or stressed day — use Floor Mode']].map(([id, lbl, tip]) => `
+                  <button type="button" data-mood="${id}" title="${tip}" class="mood-btn ${curMood === id ? 'on' : ''}">${lbl}</button>
                 `).join('')}
               </div>
             </section>
@@ -1334,7 +1351,7 @@ function renderOverview() {
         <section class="lg:col-span-5 panel p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="display text-sm font-bold uppercase tracking-[0.06em]">2027 Goals</h2>
-            <button data-tab="goals" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Open →</button>
+            <button data-tab="goals" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer" title="Open full Goals tracker (cards, mind-map & boss fight)">Open →</button>
           </div>
           <div class="space-y-3">
             ${state.goals.slice(0, 3).map((g) => {
@@ -1369,7 +1386,7 @@ function renderOverview() {
           <div class="flex items-center justify-between flex-wrap gap-2">
             <h2 class="display text-sm font-bold uppercase tracking-[0.06em] flex items-center gap-2">12-Week Consistency ${infoBtn('cmd-consistency')}</h2>
             <div class="flex items-center gap-3">
-              <button data-goto-year="1" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer">Full 365-Day Year →</button>
+              <button data-goto-year="1" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer" title="Open full 365-day habit matrix aligned Jan–Dec">Full 365-Day Year →</button>
               <div class="flex items-center gap-1 mono text-[10px] text-[var(--text-dim)]">
                 <span>Less</span>
                 <span class="w-2.5 h-2.5 rounded-[3px] bg-[var(--card-soft)] border border-[var(--line)]"></span>
@@ -1517,10 +1534,10 @@ function renderToday() {
         </div>
         <div class="flex items-center gap-2 flex-wrap">
           <div class="flex p-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-inset)]">
-            <button data-todo-view="list" class="px-2.5 py-1 rounded-md text-xs cursor-pointer ${todoView === 'list' ? 'bg-[var(--surface)] text-[var(--text)] font-medium' : 'text-[var(--text-muted)]'}">List</button>
-            <button data-todo-view="board" class="px-2.5 py-1 rounded-md text-xs cursor-pointer ${todoView === 'board' ? 'bg-[var(--surface)] text-[var(--text)] font-medium' : 'text-[var(--text-muted)]'}">Board</button>
+            <button data-todo-view="list" title="Show tasks as a checklist" class="px-2.5 py-1 rounded-md text-xs cursor-pointer ${todoView === 'list' ? 'bg-[var(--surface)] text-[var(--text)] font-medium' : 'text-[var(--text-muted)]'}">List</button>
+            <button data-todo-view="board" title="Show tasks as a drag-and-drop Kanban board" class="px-2.5 py-1 rounded-md text-xs cursor-pointer ${todoView === 'board' ? 'bg-[var(--surface)] text-[var(--text)] font-medium' : 'text-[var(--text-muted)]'}">Board</button>
           </div>
-          ${doneCount > 0 ? `<button id="btn-clear-done" class="btn-secondary px-3 py-1.5 text-xs">Clear done</button>` : ''}
+          ${doneCount > 0 ? `<button id="btn-clear-done" title="Move all completed tasks into Archive" class="btn-secondary px-3 py-1.5 text-xs">Clear done</button>` : ''}
           <button id="btn-new-todo" class="btn-secondary px-3 py-1.5 text-xs" title="Open full task form with subtasks, due time, goal link & energy">Detailed Form</button>
         </div>
       </div>
@@ -1577,9 +1594,9 @@ function renderCalendar() {
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-semibold">${esc(monthLabel)}</h2>
           <div class="flex items-center gap-1.5">
-            <button id="cal-prev" class="btn-secondary p-1.5">${ICONS.prev}</button>
-            <button id="cal-today" class="btn-secondary px-2.5 py-1.5 text-xs">Today</button>
-            <button id="cal-next" class="btn-secondary p-1.5">${ICONS.next}</button>
+            <button id="cal-prev" title="Previous month" class="btn-secondary p-1.5">${ICONS.prev}</button>
+            <button id="cal-today" title="Jump back to the current month and day" class="btn-secondary px-2.5 py-1.5 text-xs">Today</button>
+            <button id="cal-next" title="Next month" class="btn-secondary p-1.5">${ICONS.next}</button>
           </div>
         </div>
         <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] text-[var(--text-muted)] font-medium">
@@ -1676,9 +1693,9 @@ function renderHabits() {
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <div class="flex items-center gap-1 panel-inset p-0.5">
-              <button id="hab-prev" class="btn-icon p-1.5">${ICONS.prev}</button>
+              <button id="hab-prev" title="Previous week" class="btn-icon p-1.5">${ICONS.prev}</button>
               <span class="px-2 text-xs mono">${esc(rangeLabel)}</span>
-              <button id="hab-next" class="btn-icon p-1.5">${ICONS.next}</button>
+              <button id="hab-next" title="Next week" class="btn-icon p-1.5">${ICONS.next}</button>
             </div>
             ${habitWeekOffset !== 0 ? `<button id="hab-today" class="btn-secondary px-2.5 py-1.5 text-xs">This week</button>` : ''}
             <button id="btn-freeze-today" class="${(state.meta?.freezeDates || []).includes(todayKey) ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5 text-xs" title="Freeze streak for sick/travel day">${(state.meta?.freezeDates || []).includes(todayKey) ? 'Day Frozen' : 'Freeze Day'}</button>
@@ -1725,8 +1742,8 @@ function renderHabits() {
                       <button data-move-habit="${h.id}" data-dir="1" class="btn-icon p-1 text-[10px]" title="Move down">↓</button>
                       <button data-pause-habit="${h.id}" class="btn-util px-2 h-7 text-[10.5px]" title="Pause/Resume habit">${h.paused ? 'Resume' : 'Pause'}</button>
                       <button data-log-habit="${h.id}" data-log-date="${todayKey}" class="btn-secondary px-2.5 h-7 text-[11px]">Log</button>
-                      <button data-edit-habit="${h.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
-                      <button data-del-habit="${h.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+                      <button data-edit-habit="${h.id}" title="Edit habit name, target & schedule" class="btn-icon p-1.5">${ICONS.edit}</button>
+                      <button data-del-habit="${h.id}" title="Delete this habit" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
                     </div>
                   </td>
                 </tr>`;
@@ -1815,26 +1832,48 @@ function renderGoalsMindMap() {
 }
 
 function renderGoals() {
+  const visibleGoals = state.goals.filter((g) => {
+    if (goalsHorizon === 'all') return true;
+    const h = goalHorizonInfo(g.deadline).key;
+    if (goalsHorizon === 'week') return h === 'today' || h === 'week';
+    if (goalsHorizon === 'month') return h === 'today' || h === 'week' || h === 'month';
+    return h === goalsHorizon;
+  });
+  const hCounts = {
+    all: state.goals.length,
+    today: state.goals.filter((g) => goalHorizonInfo(g.deadline).key === 'today').length,
+    week: state.goals.filter((g) => ['today', 'week'].includes(goalHorizonInfo(g.deadline).key)).length,
+    month: state.goals.filter((g) => ['today', 'week', 'month'].includes(goalHorizonInfo(g.deadline).key)).length,
+    year: state.goals.filter((g) => goalHorizonInfo(g.deadline).key === 'year').length
+  };
   return `
     <div class="space-y-4 fade-in">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-semibold">2027 goals</h2>
-          <p class="text-xs text-[var(--text-muted)]">Dedicated mileage log, book shelf, launch milestones & radial mind-map.</p>
+          <h2 class="text-base font-semibold">Goals</h2>
+          <p class="text-xs text-[var(--text-muted)]">Set deadlines for today, this week, this month, or long-term — with run logs, books & milestones.</p>
         </div>
         <div class="flex items-center gap-2">
           <div class="mode-bar">
-            <button data-goals-view="cards" class="btn-mode ${goalsView === 'cards' ? 'active' : ''}">Cards</button>
-            <button data-goals-view="map" class="btn-mode ${goalsView === 'map' ? 'active' : ''}">Mind-Map</button>
-            <button data-goals-view="boss" class="btn-mode ${goalsView === 'boss' ? 'active' : ''}">Boss Fight</button>
+            <button data-goals-view="cards" title="Detailed goal cards with run logs, books & milestones" class="btn-mode ${goalsView === 'cards' ? 'active' : ''}">Cards</button>
+            <button data-goals-view="map" title="Interactive radial mind-map of goals & milestones" class="btn-mode ${goalsView === 'map' ? 'active' : ''}">Mind-Map</button>
+            <button data-goals-view="boss" title="Boss Fight HP bars showing remaining work" class="btn-mode ${goalsView === 'boss' ? 'active' : ''}">Boss Fight</button>
           </div>
-          <button id="btn-new-goal" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add goal</button>
+          <button id="btn-new-goal" title="Create a goal due today, this week, this month, or any date" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add goal</button>
         </div>
       </div>
 
+      ${goalsView === 'cards' ? `
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${[['all', 'All'], ['today', 'Today'], ['week', 'This Week'], ['month', 'This Month'], ['year', 'Long-term']].map(([id, lbl]) => `
+            <button type="button" data-goals-horizon="${id}" title="Filter goals due within ${lbl.toLowerCase()}" class="px-2.5 py-1 rounded-md text-[11px] mono border cursor-pointer transition ${goalsHorizon === id ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)] hover:text-[var(--text)]'}">${lbl}${hCounts[id] ? ` <span class="opacity-70">${hCounts[id]}</span>` : ''}</button>
+          `).join('')}
+        </div>
+      ` : ''}
+
       ${goalsView === 'map' ? renderGoalsMindMap() : goalsView === 'boss' ? renderBossFightView(state, esc, daysUntil) : `
       <div class="grid grid-cols-1 gap-4">
-        ${state.goals.map((g) => {
+        ${visibleGoals.length ? visibleGoals.map((g) => {
           const target = Math.max(1, Number(g.target || 1));
           const cur = Math.max(0, Number(g.current || 0));
           const pct = Math.min(100, Math.round((cur / target) * 100));
@@ -1926,9 +1965,12 @@ function renderGoals() {
                 <div class="flex items-center gap-4">
                   ${svgRing(pct, 66, 5, pct >= 100 ? 'var(--ok)' : 'var(--accent)')}
                   <div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
                       <span class="text-xs text-[var(--text-muted)]">${esc(g.category || 'Goal')}</span>
-                      ${g.deadline ? `<span class="mono text-xs text-[var(--text-muted)]">· due ${esc(g.deadline)}</span>` : ''}
+                      ${g.deadline ? (() => {
+                        const hi = goalHorizonInfo(g.deadline);
+                        return `<span class="chip" style="color:${hi.color};border-color:${hi.color === 'var(--text-dim)' ? 'var(--line)' : hi.color};">${esc(hi.label)}</span><span class="mono text-[11px] text-[var(--text-muted)]">due ${esc(g.deadline)}</span>`;
+                      })() : ''}
                     </div>
                     <h3 class="text-base font-semibold">${esc(g.title)}</h3>
                     <p class="text-xs text-[var(--text-secondary)] mt-0.5"><span class="mono">${cur}/${target} ${esc(g.unit || '')}</span> · ${esc(goalPaceText(g))}</p>
@@ -1937,8 +1979,8 @@ function renderGoals() {
                 <div class="flex items-center gap-1.5">
                   <button data-step-goal="${g.id}" data-delta="${-step}" class="btn-secondary w-8 h-8 mono text-xs">−</button>
                   <button data-step-goal="${g.id}" data-delta="${step}" class="btn-secondary w-8 h-8 mono text-xs">+</button>
-                  <button data-edit-goal="${g.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
-                  <button data-del-goal="${g.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+                  <button data-edit-goal="${g.id}" title="Edit goal title, target, deadline & notes" class="btn-icon p-1.5">${ICONS.edit}</button>
+                  <button data-del-goal="${g.id}" title="Delete this goal" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
                 </div>
               </div>
               <div class="bar-track h-1.5"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? 'var(--ok)' : 'var(--accent)'};"></div></div>
@@ -1946,7 +1988,7 @@ function renderGoals() {
               ${subPanel}
             </article>
           `;
-        }).join('')}
+        }).join('') : `<div class="panel p-8 text-center space-y-2"><p class="mono text-xs text-[var(--text-dim)]">No goals due within this timeframe yet.</p><button type="button" data-goals-horizon="all" class="btn-secondary px-3 py-1.5 text-xs">Show all goals</button></div>`}
       </div>`}
     </div>
   `;
@@ -1999,8 +2041,8 @@ function renderReview() {
               <input id="rev-score" type="range" min="1" max="10" value="${Number(active.score || 7)}" class="w-24 accent-[var(--accent)]" />
               <span id="rev-score-val" class="mono font-semibold text-[var(--text)]">${Number(active.score || 7)}/10</span>
             </label>
-            <button data-edit-review="${active.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
-            <button data-del-review="${active.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+            <button data-edit-review="${active.id}" title="Edit review title or score" class="btn-icon p-1.5">${ICONS.edit}</button>
+            <button data-del-review="${active.id}" title="Delete this weekly review" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
           </div>
         </div>
 
@@ -2074,8 +2116,8 @@ function renderGroceries() {
         <p class="text-[11px] text-[var(--text-sec)]">${g.qty ? `${esc(g.qty)} · ` : ''}${esc(g.category || 'Other')}</p>
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        <button data-edit-groc="${g.id}" class="btn-icon p-1.5">${ICONS.edit}</button>
-        <button data-del-groc="${g.id}" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
+        <button data-edit-groc="${g.id}" title="Edit item name, qty & aisle" class="btn-icon p-1.5">${ICONS.edit}</button>
+        <button data-del-groc="${g.id}" title="Remove item from shopping list" class="btn-icon btn-icon-danger p-1.5">${ICONS.trash}</button>
       </div>
     </div>
   `;
@@ -2563,7 +2605,7 @@ function renderPhysiqueDossier(live) {
             <div class="bar-track h-1.5"><div class="bar-fill" style="width:${pct}%;background:var(--amber);"></div></div>
             <div class="flex items-center justify-between gap-1">
               <span class="mono text-[9.5px] text-[var(--text-dim)]">${todayN > 0 ? `${todayN}× today` : `${wkN}× / 7d`}</span>
-              <button type="button" data-quick-muscle="${k}" class="btn-habit-go px-2 py-0.5 text-[10px]">+1 ${lbl}</button>
+              <button type="button" data-quick-muscle="${k}" title="Log 1 quick workout session for ${lbl} and boost its glow on the body map" class="btn-habit-go px-2 py-0.5 text-[10px]">+1 ${lbl}</button>
             </div>
           </div>`;
         }).join('')}
@@ -2626,8 +2668,8 @@ function renderPhysique() {
   const nutToday = computeDayNutrition(state.meta?.nutrition, todayKey);
   const subBar = `
     <div class="subtab-bar shrink-0" role="tablist">
-      <button type="button" data-body-mode="map" class="subtab-btn ${bodyMode === 'map' ? 'active' : ''}">Body & Workouts</button>
-      <button type="button" data-body-mode="nutrition" class="subtab-btn ${bodyMode === 'nutrition' ? 'active' : ''}">Food & Calories${nutToday.calories > 0 ? ` · ${nutToday.calories.toLocaleString()}` : ''}</button>
+      <button type="button" data-body-mode="map" title="Interactive muscle map, per-muscle strength & workout logger" class="subtab-btn ${bodyMode === 'map' ? 'active' : ''}">Body & Workouts</button>
+      <button type="button" data-body-mode="nutrition" title="Log daily food, calories, macros & quick-add staples" class="subtab-btn ${bodyMode === 'nutrition' ? 'active' : ''}">Food & Calories${nutToday.calories > 0 ? ` · ${nutToday.calories.toLocaleString()}` : ''}</button>
     </div>
   `;
 
@@ -2907,15 +2949,15 @@ function renderSchedule() {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 flex-wrap">
             <div class="mode-bar">
-              <button data-sched-view="day" class="btn-mode ${scheduleView === 'day' ? 'active' : ''}">Day</button>
-              <button data-sched-view="week" class="btn-mode ${scheduleView === 'week' ? 'active' : ''}">Week</button>
+              <button data-sched-view="day" title="Single-day hourly schedule view" class="btn-mode ${scheduleView === 'day' ? 'active' : ''}">Day</button>
+              <button data-sched-view="week" title="7-day drag-and-drop week schedule" class="btn-mode ${scheduleView === 'week' ? 'active' : ''}">Week</button>
             </div>
             <div class="flex items-center gap-1 panel-inset p-0.5">
-              <button id="sched-prev" class="btn-icon p-1">${ICONS.prev}</button>
+              <button id="sched-prev" title="Previous day/week" class="btn-icon p-1">${ICONS.prev}</button>
               <span class="mono text-xs px-2 whitespace-nowrap">${scheduleView === 'week' ? `${formatShortDate(weekDays[0].dt)} – ${formatShortDate(weekDays[6].dt)}` : formatShortDate(anchor)}</span>
-              <button id="sched-next" class="btn-icon p-1">${ICONS.next}</button>
+              <button id="sched-next" title="Next day/week" class="btn-icon p-1">${ICONS.next}</button>
             </div>
-            <button id="sched-today" class="btn-secondary px-2.5 py-1 text-xs">Today</button>
+            <button id="sched-today" title="Jump back to today’s schedule" class="btn-secondary px-2.5 py-1 text-xs">Today</button>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <span class="chip">${(totalMins / 60).toFixed(1)}h planned</span>
@@ -3013,10 +3055,10 @@ function renderTasksHub() {
       <div class="flex flex-wrap items-end justify-between gap-3">
         <h1 class="display text-2xl font-bold text-[var(--text)] flex items-center gap-2.5">Tasks ${infoBtn(infoKey)}</h1>
         <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
-          <button data-tasks-mode="tasks" class="subtab-btn ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
-          <button data-tasks-mode="schedule" class="subtab-btn ${tasksMode === 'schedule' ? 'active' : ''}">Schedule</button>
-          <button data-tasks-mode="calendar" class="subtab-btn ${tasksMode === 'calendar' ? 'active' : ''}">Calendar</button>
-          <button data-tasks-mode="archive" class="subtab-btn ${tasksMode === 'archive' ? 'active' : ''}">Archive</button>
+          <button data-tasks-mode="tasks" title="Task list and drag-and-drop Kanban board" class="subtab-btn ${tasksMode === 'tasks' ? 'active' : ''}">List & Board</button>
+          <button data-tasks-mode="schedule" title="Day & week time-blocking schedule (drag, resize, Auto-Plan, .ics)" class="subtab-btn ${tasksMode === 'schedule' ? 'active' : ''}">Schedule</button>
+          <button data-tasks-mode="calendar" title="Monthly calendar of due dates, goals & habit hits" class="subtab-btn ${tasksMode === 'calendar' ? 'active' : ''}">Calendar</button>
+          <button data-tasks-mode="archive" title="Cleared completed tasks with 1-click Restore" class="subtab-btn ${tasksMode === 'archive' ? 'active' : ''}">Archive</button>
         </div>
       </div>
       ${infoBox(infoKey)}
@@ -3142,7 +3184,7 @@ function renderInsights() {
           <h2 class="text-base font-semibold">Weekly Insights & Goal Pace</h2>
           <p class="text-xs text-[var(--text-muted)]">Honest 7-day execution metrics, weak links, and printable sheet.</p>
         </div>
-        <button id="btn-print-plan" class="btn-secondary px-3 py-1.5 text-xs">Print Daily Plan</button>
+        <button id="btn-print-plan" title="Print today’s plan or save as PDF" class="btn-secondary px-3 py-1.5 text-xs">Print Daily Plan</button>
       </div>
 
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3332,16 +3374,16 @@ function renderProgressHub() {
       <div class="flex flex-wrap items-end justify-between gap-3">
         <h1 class="display text-2xl font-bold text-[var(--text)] flex items-center gap-2.5">Progress ${infoBtn(pInfoKey)}</h1>
         <div class="subtab-bar overflow-x-auto overflow-y-hidden max-w-full" role="tablist">
-          <button data-progress-mode="habits" class="subtab-btn ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
-          <button data-progress-mode="goals" class="subtab-btn ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
-          <button data-progress-mode="review" class="subtab-btn ${progressMode === 'review' ? 'active' : ''}">Review</button>
-          <button data-progress-mode="notes" class="subtab-btn ${progressMode === 'notes' ? 'active' : ''}">Notes</button>
-          <button data-progress-mode="insights" class="subtab-btn ${progressMode === 'insights' ? 'active' : ''}">Insights</button>
-          <button data-progress-mode="year" class="subtab-btn ${progressMode === 'year' ? 'active' : ''}">Year</button>
-          <button data-progress-mode="finance" class="subtab-btn ${progressMode === 'finance' ? 'active' : ''}">Finance</button>
-          <button data-progress-mode="vault" class="subtab-btn ${progressMode === 'vault' ? 'active' : ''}">Vault</button>
-          <button data-progress-mode="deen" class="subtab-btn ${progressMode === 'deen' ? 'active' : ''}">Deen</button>
-          <button data-progress-mode="protocols" class="subtab-btn ${progressMode === 'protocols' ? 'active' : ''}">Protocols</button>
+          <button data-progress-mode="habits" title="Weekly habit grid, streaks, stacks, pauses & freeze days" class="subtab-btn ${progressMode === 'habits' ? 'active' : ''}">Habits</button>
+          <button data-progress-mode="goals" title="2027 goals: cards, run logs, book shelf, mind-map & boss fight" class="subtab-btn ${progressMode === 'goals' ? 'active' : ''}">Goals</button>
+          <button data-progress-mode="review" title="Weekly review: score, wins, misses & top 3 priorities" class="subtab-btn ${progressMode === 'review' ? 'active' : ''}">Review</button>
+          <button data-progress-mode="notes" title="Quick scratchpad notes & recent 1-line entries" class="subtab-btn ${progressMode === 'notes' ? 'active' : ''}">Notes</button>
+          <button data-progress-mode="insights" title="7-day stats, goal pace, habit↔mood correlations & AI debrief" class="subtab-btn ${progressMode === 'insights' ? 'active' : ''}">Insights</button>
+          <button data-progress-mode="year" title="Full 365-day habit heatmap aligned Jan–Dec" class="subtab-btn ${progressMode === 'year' ? 'active' : ''}">Year</button>
+          <button data-progress-mode="finance" title="Savings pace, impulse spend log & no-spend streak" class="subtab-btn ${progressMode === 'finance' ? 'active' : ''}">Finance</button>
+          <button data-progress-mode="vault" title="Season XP, skill tree, time capsules, wrapped & backups" class="subtab-btn ${progressMode === 'vault' ? 'active' : ''}">Vault</button>
+          <button data-progress-mode="deen" title="5 daily prayers, Quran khatam, tasbih, adhkar, shukr, duas & Qibla" class="subtab-btn ${progressMode === 'deen' ? 'active' : ''}">Deen</button>
+          <button data-progress-mode="protocols" title="One-click contingency overrides (headache, burnout, sick, travel)" class="subtab-btn ${progressMode === 'protocols' ? 'active' : ''}">Protocols</button>
         </div>
       </div>
       ${infoBox(pInfoKey)}
@@ -3515,7 +3557,6 @@ function getCommands() {
     { group: 'Action', label: 'New task', action: () => { activeTab = 'tasks'; tasksMode = 'tasks'; render(); openTodoModal(); } },
     { group: 'Action', label: 'Start 25m focus timer', action: () => startFocus() },
     { group: 'Action', label: 'Undo last change (Ctrl+Z)', action: () => performUndo() },
-    { group: 'Action', label: 'Switch theme', action: () => toggleTheme() },
     { group: 'Action', label: 'Start Fresh (Clear Demo Data)', action: () => startFreshData() },
     { group: 'Action', label: 'Export JSON backup', action: () => exportBackup() },
     ...state.todos.slice(0, 20).filter((t) => !t.completed).map((t) => ({
@@ -3590,9 +3631,7 @@ const chordHandler = createShortcutHandler({
     render();
   },
   focusClearHead: () => {
-    activeTab = 'overview';
-    render();
-    setTimeout(() => document.getElementById('clear-head-input')?.focus(), 40);
+    openClearHeadModal();
   }
 });
 window.addEventListener('keydown', chordHandler);
@@ -3792,19 +3831,86 @@ function openHabitLogModal(h, dk) {
   });
 }
 
-function openGoalModal(ex = null) {
+function openClearHeadModal() {
   openModal({
-    title: ex ? 'Edit goal' : 'New 2027 goal',
+    title: 'Clear Your Head — Auto-Sorter',
+    submitLabel: 'Sort →',
+    maxWidth: 'max-w-lg',
     bodyHtml: `
-      <label class="block text-xs text-[var(--text-muted)]">Title<input name="title" required value="${esc(ex?.title || '')}" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+      <p class="mono text-[10.5px] text-[var(--text-dim)] leading-relaxed">Type messy thoughts separated by commas. Supports times (6pm), durations (90m), recurrence (every weekday), priority (!high / !urgent), #goal tags, groceries (buy eggs), and notes (idea: ...).</p>
+      <div class="flex items-center gap-2">
+        <input id="ch-modal-input" name="raw" required autocomplete="off" placeholder="e.g. gym 6pm 90m, buy eggs, idea: clean UI, ship fix !high" class="field flex-1 px-3 py-2.5 text-sm" />
+        <button type="button" id="ch-modal-mic" class="btn-icon mic-btn p-2 shrink-0" title="Dictate thoughts by voice" aria-label="Voice capture"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+      </div>
+      <div id="ch-modal-preview" class="sort-preview-row hidden"></div>
+    `,
+    onSubmit: async (fd) => {
+      const raw = String(fd.get('raw') || '').trim();
+      if (!raw) return false;
+      await sortBrainDump(raw);
+    }
+  });
+  setTimeout(() => {
+    const inp = document.getElementById('ch-modal-input');
+    const prev = document.getElementById('ch-modal-preview');
+    inp?.focus();
+    inp?.addEventListener('input', () => {
+      const val = inp.value.trim();
+      if (!val || !prev) { prev?.classList.add('hidden'); return; }
+      const items = parseBrainDump(val, { now: new Date(), goals: state.goals });
+      if (!items.length) { prev.classList.add('hidden'); return; }
+      prev.classList.remove('hidden');
+      prev.innerHTML = items.map((it) => `<span class="sort-chip ${it.kind}">${it.kind.toUpperCase()}: ${esc(it.title)}</span>`).join('');
+    });
+    document.getElementById('ch-modal-mic')?.addEventListener('click', () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return toast('Voice capture not supported in this browser');
+      try {
+        const rec = new SR();
+        rec.lang = 'en-US';
+        rec.interimResults = false;
+        rec.onresult = (ev) => {
+          const txt = ev.results?.[0]?.[0]?.transcript || '';
+          if (txt && inp) {
+            inp.value = inp.value ? `${inp.value}, ${txt}` : txt;
+            inp.dispatchEvent(new Event('input'));
+          }
+        };
+        rec.start();
+        toast('Listening…');
+      } catch (_) { toast('Could not start microphone'); }
+    });
+  }, 0);
+}
+
+function openGoalModal(ex = null) {
+  const defaultDate = ex?.deadline || horizonDate('week');
+  const presets = [
+    ['today', 'Today', horizonDate('today')],
+    ['week', 'This Week', horizonDate('week')],
+    ['month', 'This Month', horizonDate('month')],
+    ['year', 'This Year', horizonDate('year')]
+  ];
+  openModal({
+    title: ex ? 'Edit goal' : 'New goal',
+    bodyHtml: `
+      <label class="block text-xs text-[var(--text-muted)]">Title<input name="title" required placeholder="e.g. Finish landing page draft" value="${esc(ex?.title || '')}" class="field w-full px-3 py-2 text-sm mt-1" /></label>
+      <div class="space-y-1.5">
+        <span class="block text-xs text-[var(--text-muted)]">Complete within</span>
+        <div class="grid grid-cols-4 gap-1.5">
+          ${presets.map(([id, lbl, dt]) => `
+            <button type="button" data-goal-preset="${dt}" title="Set deadline to ${dt}" class="px-2 py-1.5 rounded-md text-[11px] mono border cursor-pointer transition ${defaultDate === dt ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] bg-[var(--card-soft)] text-[var(--text-sec)] hover:border-[var(--amber-line)]'}">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>
       <div class="grid grid-cols-2 gap-3">
         <label class="block text-xs text-[var(--text-muted)]">Category<input name="category" value="${esc(ex?.category || 'Personal')}" class="field w-full px-2.5 py-2 text-xs mt-1" /></label>
-        <label class="block text-xs text-[var(--text-muted)]">Deadline<input name="deadline" type="date" value="${esc(ex?.deadline || '2027-12-31')}" class="field w-full px-2.5 py-2 text-xs mt-1" /></label>
+        <label class="block text-xs text-[var(--text-muted)]">Deadline<input id="goal-deadline-in" name="deadline" type="date" value="${esc(defaultDate)}" class="field w-full px-2.5 py-2 text-xs mt-1" /></label>
       </div>
       <div class="grid grid-cols-3 gap-2">
         <label class="block text-xs text-[var(--text-muted)]">Current<input name="current" type="number" step="0.1" value="${esc(ex?.current ?? 0)}" class="field w-full px-2.5 py-2 text-sm mt-1" /></label>
-        <label class="block text-xs text-[var(--text-muted)]">Target<input name="target" type="number" step="0.1" min="0.1" value="${esc(ex?.target ?? 10)}" class="field w-full px-2.5 py-2 text-sm mt-1" /></label>
-        <label class="block text-xs text-[var(--text-muted)]">Unit<input name="unit" value="${esc(ex?.unit || 'steps')}" class="field w-full px-2.5 py-2 text-sm mt-1" /></label>
+        <label class="block text-xs text-[var(--text-muted)]">Target<input name="target" type="number" step="0.1" min="0.1" value="${esc(ex?.target ?? 1)}" class="field w-full px-2.5 py-2 text-sm mt-1" /></label>
+        <label class="block text-xs text-[var(--text-muted)]">Unit<input name="unit" value="${esc(ex?.unit || 'done')}" class="field w-full px-2.5 py-2 text-sm mt-1" /></label>
       </div>
       <label class="block text-xs text-[var(--text-muted)]">Notes<textarea name="notes" rows="2" class="field w-full p-2.5 text-xs mt-1">${esc(ex?.notes || '')}</textarea></label>`,
     onSubmit: async (fd) => {
@@ -3814,6 +3920,24 @@ function openGoalModal(ex = null) {
       else { const d = { id: uid('goal'), kind: 'standard', status: 'on_track', ...p, milestones: [] }; state.goals.push(d); render(); await sync.send('POST', '/api/goals', d, state); }
     }
   });
+  setTimeout(() => {
+    const dlIn = document.getElementById('goal-deadline-in');
+    document.querySelectorAll('[data-goal-preset]').forEach((btn) => {
+      btn.onclick = () => {
+        if (dlIn) dlIn.value = btn.dataset.goalPreset;
+        document.querySelectorAll('[data-goal-preset]').forEach((x) => {
+          const on = x === btn;
+          x.classList.toggle('border-[var(--amber-line)]', on);
+          x.classList.toggle('bg-[var(--amber-soft)]', on);
+          x.classList.toggle('text-[var(--amber)]', on);
+          x.classList.toggle('font-semibold', on);
+          x.classList.toggle('border-[var(--line)]', !on);
+          x.classList.toggle('bg-[var(--card-soft)]', !on);
+          x.classList.toggle('text-[var(--text-sec)]', !on);
+        });
+      };
+    });
+  }, 0);
 }
 
 function openReviewModal(ex = null) {
@@ -4194,17 +4318,37 @@ async function revertLastProtocol() {
 }
 
 function bindEvents() {
-  document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
-  document.getElementById('btn-theme-m')?.addEventListener('click', toggleTheme);
-  document.getElementById('btn-cmd')?.addEventListener('click', openCmd);
-  document.getElementById('btn-cmd-m')?.addEventListener('click', openCmd);
-  document.getElementById('btn-undo')?.addEventListener('click', performUndo);
-  document.getElementById('btn-rain')?.addEventListener('click', toggleMixerPopover);
-  document.getElementById('btn-sos')?.addEventListener('click', () => {
-    openSosShield({ state, chain: computeDiscipline().chain, tonePreset, esc, onDone: () => toast('Line held. Respect.', { tone: 'ok' }) });
+  document.getElementById('rail-bat-brand')?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const curAccent = document.documentElement.getAttribute('data-accent') || 'gold';
+    const setAccent = async (preset, label) => {
+      applyAccent(preset);
+      state.meta = { ...(state.meta || {}), accentPreset: preset };
+      caveAudio.tick();
+      render();
+      await sync.send('PATCH', '/api/meta', { accentPreset: preset }, state);
+      toast(`Accent switched to ${label}`, { tone: 'ok' });
+    };
+    openContextMenu(e.clientX, e.clientY, [
+      { label: `Search Everything (${CMD_KEY})`, action: () => openCmd() },
+      { label: mixer.active || caveAudio.active ? 'Audio Mixer (On)' : 'Audio Mixer', active: mixer.active || caveAudio.active, action: () => toggleMixerPopover() },
+      { label: focus.running ? `Focus Timer (${formatTimer(focus.remainingSec)})` : 'Focus Timer', active: focus.running, action: () => { focus.open = !focus.open; focus.minimized = false; saveFocusState(); renderFocus(); } },
+      { sep: true },
+      { label: 'Clear Your Head (c)', action: () => openClearHeadModal() },
+      { label: state.meta?.remindersEnabled ? 'Alerts: On' : 'Alerts: Off', active: Boolean(state.meta?.remindersEnabled), action: () => toggleReminders() },
+      { sep: true },
+      { label: 'Accent: Gotham Gold', active: curAccent === 'gold', action: () => setAccent('gold', 'Gotham Gold') },
+      { label: 'Accent: Arkham Cyan', active: curAccent === 'cyan', action: () => setAccent('cyan', 'Arkham Cyan') },
+      { label: 'Accent: Beyond Crimson', active: curAccent === 'crimson', action: () => setAccent('crimson', 'Beyond Crimson') },
+      { label: 'Accent: Stealth Silver', active: curAccent === 'silver', action: () => setAccent('silver', 'Stealth Silver') },
+      { sep: true },
+      { label: 'Break Glass · SOS', danger: true, action: () => openSosShield({ state, chain: computeDiscipline().chain, tonePreset, esc, onDone: () => toast('Line held. Respect.', { tone: 'ok' }) }) }
+    ]);
   });
-  document.getElementById('btn-focus')?.addEventListener('click', () => { focus.open = !focus.open; focus.minimized = false; saveFocusState(); renderFocus(); });
+
+  document.getElementById('btn-cmd-m')?.addEventListener('click', openCmd);
   document.getElementById('btn-focus-m')?.addEventListener('click', () => { focus.open = !focus.open; focus.minimized = false; saveFocusState(); renderFocus(); });
+  document.getElementById('btn-undo')?.addEventListener('click', performUndo);
   document.getElementById('btn-rail-toggle')?.addEventListener('click', () => {
     railCollapsed = !railCollapsed;
     localStorage.setItem('batcomputer_rail_collapsed', railCollapsed ? '1' : '0');
@@ -4235,20 +4379,7 @@ function bindEvents() {
     el.addEventListener('click', () => openDayBackfillModal(el.dataset.openDay));
   });
 
-  // Dynamic viewport-clamped tooltip (auto-hidden on render!)
-  const tip = document.getElementById('tip');
-  document.querySelectorAll('[data-tip]').forEach((el) => {
-    el.onmouseenter = (e) => {
-      if (!tip) return;
-      tip.textContent = el.dataset.tip;
-      tip.classList.remove('hidden');
-      const rect = tip.getBoundingClientRect();
-      tip.style.left = `${Math.max(8, Math.min(window.innerWidth - rect.width - 12, e.clientX + 10))}px`;
-      tip.style.top = `${Math.max(8, e.clientY - rect.height - 10)}px`;
-    };
-    el.onmouseleave = () => tip?.classList.add('hidden');
-  });
-
+  // Global instant hover tooltip is handled once via delegated listeners below.
   bindTodoListEvents();
 
   document.querySelectorAll('[data-tasks-mode]').forEach((b) => {
@@ -4382,6 +4513,27 @@ function bindEvents() {
   }
 
   if (activeTab === 'overview') {
+    document.querySelectorAll('[data-habit-card]').forEach((card) => {
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const isShown = (() => { try { return localStorage.getItem('batcomputer_habit_dots_open') === '1'; } catch { return false; } })();
+        openContextMenu(e.clientX, e.clientY, [
+          {
+            label: isShown ? 'Hide 14-day dots' : 'Show 14-day dots',
+            active: isShown,
+            action: () => {
+              const next = !isShown;
+              try { localStorage.setItem('batcomputer_habit_dots_open', next ? '1' : '0'); } catch (_) {}
+              document.querySelectorAll('.habit-dots-row').forEach((r) => r.classList.toggle('hidden', !next));
+            }
+          },
+          { sep: true },
+          { label: 'Edit / Backfill Today', action: () => openDayBackfillModal(isoDate(new Date())) },
+          { label: 'Open Weekly Habit Grid', action: () => { activeTab = 'progress'; progressMode = 'habits'; render(); } }
+        ]);
+      });
+    });
+
     document.getElementById('holo-card')?.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       openContextMenu(e.clientX, e.clientY, [
@@ -4405,16 +4557,6 @@ function bindEvents() {
       ]);
     });
     document.getElementById('holo-full-exit')?.addEventListener('click', () => { holoFullscreen = false; render(); });
-    document.querySelectorAll('[data-tone-pick]').forEach((b) => {
-      b.onclick = async () => {
-        tonePreset = b.dataset.tonePick;
-        try { localStorage.setItem('batcomputer_tone', tonePreset); } catch {}
-        state.meta = { ...(state.meta || {}), tonePreset };
-        render();
-        await sync.send('PATCH', '/api/meta', { tonePreset }, state);
-        toast(`Tone: ${tonePreset[0].toUpperCase() + tonePreset.slice(1)} — “${getTone(tonePreset).greeting()}”`, { tone: 'ok' });
-      };
-    });
     document.getElementById('btn-goto-deen')?.addEventListener('click', () => { activeTab = 'progress'; progressMode = 'deen'; render(); });
     document.getElementById('btn-goto-protocols')?.addEventListener('click', () => { activeTab = 'progress'; progressMode = 'protocols'; render(); });
     document.getElementById('btn-speak-brief')?.addEventListener('click', triggerSpeakBriefing);
@@ -4449,6 +4591,7 @@ function bindEvents() {
     document.getElementById('btn-audit')?.addEventListener('click', openNightlyAuditModal);
     document.getElementById('btn-pact')?.addEventListener('click', openPactModal);
     document.getElementById('btn-login-log')?.addEventListener('click', openLoginLogModal);
+    document.querySelectorAll('[data-open-login-log]').forEach((b) => { b.onclick = openLoginLogModal; });
     document.getElementById('btn-floor-mode')?.addEventListener('click', toggleFloorMode);
     document.querySelectorAll('[data-floor-habit]').forEach((b) => { b.onclick = () => applyHabitFloor(b.dataset.floorHabit); });
     document.getElementById('form-clear-head')?.addEventListener('submit', async (e) => {
@@ -4535,8 +4678,6 @@ function bindEvents() {
         toast('Reflex rule removed', { undoable: true });
       };
     });
-    document.getElementById('q-prev')?.addEventListener('click', () => { quoteOffset -= 1; render(); });
-    document.getElementById('q-next')?.addEventListener('click', () => { quoteOffset += 1; render(); });
     document.querySelectorAll('[data-lock-nn]').forEach((b) => { b.onclick = () => setNonNegotiable(b.dataset.lockNn); });
     document.querySelectorAll('[data-vuln-action]').forEach((b) => {
       b.onclick = () => {
@@ -4946,6 +5087,7 @@ function bindEvents() {
 
   if (activeTab === 'progress' && progressMode === 'goals') {
     document.querySelectorAll('[data-goals-view]').forEach((b) => { b.onclick = () => { goalsView = b.dataset.goalsView; render(); }; });
+    document.querySelectorAll('[data-goals-horizon]').forEach((b) => { b.onclick = () => { goalsHorizon = b.dataset.goalsHorizon; render(); }; });
     document.querySelectorAll('[data-toggle-ms]').forEach((b) => {
       b.onclick = async () => {
         const g = state.goals.find((x) => x.id === b.dataset.toggleMs);
@@ -6113,7 +6255,7 @@ async function ensureAuthenticated() {
 
 // ---------- Boot ----------
 (async function boot() {
-  try { const t = localStorage.getItem(THEME_KEY); if (t === 'light' || t === 'dark') applyTheme(t); } catch (_) {}
+  try { localStorage.removeItem('batcomputer_2027_theme'); document.documentElement.setAttribute('data-theme', 'dark'); } catch (_) {}
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }

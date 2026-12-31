@@ -172,7 +172,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
         </div>
         <div class="flex items-center gap-3">
           ${nextP ? `<div class="text-right"><p class="mono text-[9.5px] uppercase text-emerald-300">Next Prayer · ${esc(nextP.name)}</p><p class="display text-xl font-bold text-[var(--text)]">${esc(nextP.time)} <span class="mono text-xs text-[var(--text-dim)]">in ${esc(nextP.inLabel)}</span></p></div>` : ''}
-          <button id="deen-city-btn" class="btn-secondary px-3 py-1.5 text-xs">${d.city ? esc(d.city) : 'Set City'}</button>
+          <button id="deen-city-btn" title="Set your city to fetch live daily prayer times" class="btn-secondary px-3 py-1.5 text-xs">${d.city ? esc(d.city) : 'Set City'}</button>
         </div>
       </section>
 
@@ -185,9 +185,9 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <span class="chip whitespace-nowrap" style="color:#34d399;border-color:rgba(52,211,153,0.45);">${prayerStreak}d full streak</span>
-            <button data-deen-extra="witr" class="mood-btn whitespace-nowrap ${pDay.witr ? 'deen-pill-on' : ''}">Witr</button>
-            <button data-deen-extra="tahajjud" class="mood-btn whitespace-nowrap ${pDay.tahajjud ? 'deen-pill-on' : ''}">Tahajjud</button>
-            <button id="deen-fast-btn" class="mood-btn whitespace-nowrap ${fastingToday ? 'deen-pill-on' : ''}">${fastingToday ? 'Fasting ✓' : 'Fast Today'}</button>
+            <button data-deen-extra="witr" title="Mark today’s Witr prayer complete" class="mood-btn whitespace-nowrap ${pDay.witr ? 'deen-pill-on' : ''}">Witr</button>
+            <button data-deen-extra="tahajjud" title="Mark today’s Tahajjud night prayer complete" class="mood-btn whitespace-nowrap ${pDay.tahajjud ? 'deen-pill-on' : ''}">Tahajjud</button>
+            <button id="deen-fast-btn" title="Toggle fasting status for today" class="mood-btn whitespace-nowrap ${fastingToday ? 'deen-pill-on' : ''}">${fastingToday ? 'Fasting ✓' : 'Fast Today'}</button>
           </div>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -196,7 +196,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
             const timeStr = timings?.[lbl] ? String(timings[lbl]).slice(0, 5) : '';
             const cls = st === 'jamaah' ? 'deen-prayer-jamaah' : st === 'prayed' ? 'deen-prayer-done' : '';
             return `
-              <button type="button" data-prayer-cycle="${k}" class="deen-prayer-card ${cls}">
+              <button type="button" data-prayer-cycle="${k}" title="Click to cycle ${lbl}: Open → Prayed → Jama’ah" class="deen-prayer-card ${cls}">
                 <span class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">${lbl}${timeStr ? ` · ${timeStr}` : ''}</span>
                 <span class="display text-sm font-bold mt-1 block">${st === 'jamaah' ? 'Jama’ah ✓✓' : st === 'prayed' ? 'Prayed ✓' : 'Open'}</span>
               </button>
@@ -221,16 +221,16 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
             </div>
           </div>
           <div class="grid grid-cols-4 gap-1.5">
-            <button data-quran-step="-1" class="btn-util py-1.5 text-xs mono">−1</button>
-            <button data-quran-step="1" class="btn-habit-go py-1.5 text-xs mono">+1p</button>
-            <button data-quran-step="4" class="btn-habit-go py-1.5 text-xs mono">+4p</button>
-            <button data-quran-step="20" class="btn-secondary py-1.5 text-[11px] mono">+Juz</button>
+            <button data-quran-step="-1" title="Subtract 1 page from today’s Quran log" class="btn-util py-1.5 text-xs mono">−1</button>
+            <button data-quran-step="1" title="Add 1 page to today’s Quran log" class="btn-habit-go py-1.5 text-xs mono">+1p</button>
+            <button data-quran-step="4" title="Add 4 pages (~1 quarter Juz) to Quran log" class="btn-habit-go py-1.5 text-xs mono">+4p</button>
+            <button data-quran-step="20" title="Add 20 pages (1 full Juz) to Quran log" class="btn-secondary py-1.5 text-[11px] mono">+Juz</button>
           </div>
           <div class="pt-2 border-t border-[var(--line-soft)] space-y-1.5">
             <p class="mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Daily Adhkar</p>
             <div class="grid grid-cols-2 gap-1.5">
               ${ADHKAR_LIST.map(([id, lbl]) => `
-                <button type="button" data-adhkar-toggle="${id}" class="panel-inset px-2 py-1.5 text-[11px] text-left cursor-pointer flex items-center gap-1.5 ${adhkarToday.has(id) ? 'border-emerald-400/50 text-emerald-300' : 'text-[var(--text-sec)]'}">
+                <button type="button" data-adhkar-toggle="${id}" title="Toggle ${lbl} completion for today" class="panel-inset px-2 py-1.5 text-[11px] text-left cursor-pointer flex items-center gap-1.5 ${adhkarToday.has(id) ? 'border-emerald-400/50 text-emerald-300' : 'text-[var(--text-sec)]'}">
                   <span>${adhkarToday.has(id) ? '✓' : '○'}</span><span class="truncate">${lbl}</span>
                 </button>
               `).join('')}
@@ -245,7 +245,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
             <span id="dhikr-today-lbl" class="mono text-[10.5px] text-emerald-300">${dhikrToday} today</span>
           </div>
           <div class="grid grid-cols-3 gap-1.5">
-            ${DHIKR_PRESETS.map((p) => `<button type="button" data-dhikr-preset="${p.id}" class="px-1.5 py-1 rounded text-[10px] mono border cursor-pointer truncate ${p.id === preset.id ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-300' : 'border-[var(--line)] text-[var(--text-dim)]'}">${p.label}</button>`).join('')}
+            ${DHIKR_PRESETS.map((p) => `<button type="button" data-dhikr-preset="${p.id}" title="Switch Tasbih counter to ${p.label} (target ${p.target})" class="px-1.5 py-1 rounded text-[10px] mono border cursor-pointer truncate ${p.id === preset.id ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-300' : 'border-[var(--line)] text-[var(--text-dim)]'}">${p.label}</button>`).join('')}
           </div>
           <button type="button" id="btn-tasbih-tap" class="tasbih-orb mx-auto" aria-label="Count dhikr">
             <span class="text-lg font-semibold text-emerald-200 leading-tight" dir="rtl">${preset.arabic}</span>
@@ -253,7 +253,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
             <span class="mono text-[9.5px] text-[var(--text-dim)] mt-0.5">${tasbihPct >= 100 ? 'Complete — MashaAllah' : 'Tap to count'}</span>
           </button>
           <div class="flex justify-center gap-2">
-            <button id="btn-tasbih-reset" class="btn-util px-3 py-1 text-[10.5px]">Reset Count</button>
+            <button id="btn-tasbih-reset" title="Reset the current Tasbih session counter to 0" class="btn-util px-3 py-1 text-[10.5px]">Reset Count</button>
           </div>
         </section>
 
@@ -276,7 +276,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
                 <p class="mono text-[9.5px] text-[var(--text-dim)]">from True North</p>
               </div>
             </div>
-          ` : `<button id="deen-qibla-btn" class="panel-inset w-full p-3 text-xs text-[var(--text-sec)] hover:border-emerald-400/50 cursor-pointer text-left">Calculate Qibla direction from browser location (optional) →</button>`}
+          ` : `<button id="deen-qibla-btn" title="Use browser location to compute Qibla direction from True North" class="panel-inset w-full p-3 text-xs text-[var(--text-sec)] hover:border-emerald-400/50 cursor-pointer text-left">Calculate Qibla direction from browser location (optional) →</button>`}
 
           <div class="space-y-1.5">
             <label class="block mono text-[10px] uppercase tracking-wider text-[var(--text-dim)]">Alhamdulillah · Today’s Gratitude (Shukr)
@@ -293,13 +293,13 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
           <h3 class="display text-sm font-bold uppercase tracking-[0.06em]">Private Duas List</h3>
           <form id="form-add-dua" class="flex gap-2">
             <input name="text" required placeholder="Write a personal dua..." class="field flex-1 px-3 py-1.5 text-xs" />
-            <button type="submit" class="btn-primary px-3 py-1.5 text-xs">Add</button>
+            <button type="submit" title="Save this dua to your private list" class="btn-primary px-3 py-1.5 text-xs">Add</button>
           </form>
           <div class="space-y-1.5 max-h-[200px] overflow-y-auto scroll-thin">
             ${(d.duas || []).map((dua) => `
               <div class="panel-inset px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                <button type="button" data-toggle-dua="${dua.id}" class="text-left flex-1 cursor-pointer ${dua.answered ? 'text-emerald-300' : 'text-[var(--text)]'}">${dua.answered ? '✓ (Alhamdulillah) ' : ''}${esc(dua.text)}</button>
-                <button data-del-dua="${dua.id}" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
+                <button type="button" data-toggle-dua="${dua.id}" title="Mark this dua as answered (Alhamdulillah)" class="text-left flex-1 cursor-pointer ${dua.answered ? 'text-emerald-300' : 'text-[var(--text)]'}">${dua.answered ? '✓ (Alhamdulillah) ' : ''}${esc(dua.text)}</button>
+                <button data-del-dua="${dua.id}" title="Delete this dua" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
               </div>
             `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">Keep your deepest duas private and mark them answered with gratitude.</p>`}
           </div>
@@ -310,7 +310,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
           <form id="form-add-sadaqah" class="grid grid-cols-12 gap-2">
             <input name="note" required placeholder="Charity / kindness / deed..." class="field px-3 py-1.5 text-xs col-span-7" />
             <input name="amount" type="number" step="0.01" min="0" placeholder="Amt" class="field px-2 py-1.5 text-xs mono col-span-3" />
-            <button type="submit" class="btn-primary text-xs col-span-2">Log</button>
+            <button type="submit" title="Log this charity or good deed" class="btn-primary text-xs col-span-2">Log</button>
           </form>
           <div class="space-y-1.5 max-h-[200px] overflow-y-auto scroll-thin">
             ${(d.sadaqah || []).slice(0, 15).map((s) => `
@@ -318,7 +318,7 @@ export function renderDeenView({ state, todayKey, esc, ICONS, svgRing, tasbihSta
                 <span class="truncate text-[var(--text)]"><span class="mono text-[10px] text-[var(--text-dim)] mr-2">${esc(s.date)}</span>${esc(s.note)}</span>
                 <div class="flex items-center gap-2 shrink-0">
                   ${s.amount > 0 ? `<span class="mono text-emerald-300">${s.amount}</span>` : ''}
-                  <button data-del-sadaqah="${s.id}" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
+                  <button data-del-sadaqah="${s.id}" title="Remove this sadaqah entry" class="btn-icon btn-icon-danger p-0.5">${ICONS.x}</button>
                 </div>
               </div>
             `).join('') || `<p class="mono text-xs text-[var(--text-dim)]">Even a smile or kind word is sadaqah.</p>`}

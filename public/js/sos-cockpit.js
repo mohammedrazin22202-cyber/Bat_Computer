@@ -30,8 +30,8 @@ export function openSosShield({ state, chain, tonePreset, esc, onDone }) {
         </div>
 
         <div class="flex gap-2">
-          <button id="sos-close" class="btn-secondary flex-1 py-2 text-xs">Close</button>
-          <button id="sos-win" class="btn-primary flex-1 py-2 text-xs">Urge Passed — Resume</button>
+          <button id="sos-close" title="Close shield without logging" class="btn-secondary flex-1 py-2 text-xs">Close</button>
+          <button id="sos-win" title="Confirm you resisted the impulse and resume focus" class="btn-primary flex-1 py-2 text-xs">Urge Passed — Resume</button>
         </div>
       </div>
     </div>
@@ -70,7 +70,7 @@ export function openFocusCockpit({ focus, todo, formatTimer, esc, mixer, onToggl
     const subs = todo?.subtasks || [];
     root.innerHTML = `
       <div id="ck-bg" class="fixed inset-0 z-[65] flex flex-col items-center justify-center p-6" style="background:radial-gradient(circle at 50% 25%, rgba(244,196,48,0.10), rgba(5,6,9,0.97) 68%);backdrop-filter:blur(14px);">
-        <button id="ck-exit" class="btn-secondary absolute top-5 right-5 px-3 py-1.5 text-xs">Exit Cockpit (ESC)</button>
+        <button id="ck-exit" title="Return to main view (timer keeps running)" class="btn-secondary absolute top-5 right-5 px-3 py-1.5 text-xs">Exit Cockpit (ESC)</button>
         <div class="w-full max-w-xl text-center space-y-6 fade-in">
           <p class="mono text-[10.5px] uppercase tracking-[0.24em] text-[var(--amber)]">Mission Cockpit · Locked In</p>
           <h1 class="display text-3xl sm:text-4xl font-bold text-[var(--text)] leading-tight">${esc(todo?.title || 'Deep Work Session')}</h1>
@@ -83,14 +83,14 @@ export function openFocusCockpit({ focus, todo, formatTimer, esc, mixer, onToggl
           ` : ''}
 
           <div class="flex items-center justify-center gap-3">
-            <button id="ck-toggle" class="btn-primary px-6 py-2.5 text-sm">${focus.running ? 'Pause' : 'Resume'}</button>
-            <button id="ck-audio" class="btn-secondary px-4 py-2.5 text-xs">${mixer.active ? 'Ambience On' : 'Start Ambience'}</button>
+            <button id="ck-toggle" title="Pause or resume the active focus timer" class="btn-primary px-6 py-2.5 text-sm">${focus.running ? 'Pause' : 'Resume'}</button>
+            <button id="ck-audio" title="Toggle background focus ambience audio" class="btn-secondary px-4 py-2.5 text-xs">${mixer.active ? 'Ambience On' : 'Start Ambience'}</button>
           </div>
 
           <form id="ck-park-form" class="clear-head-bar max-w-md mx-auto mt-4">
             <span class="mono text-[9.5px] uppercase text-[var(--text-dim)] shrink-0">Park Thought</span>
             <input id="ck-park-in" placeholder="Stray idea? Capture without breaking flow..." class="flex-1 min-w-0 bg-transparent text-xs text-[var(--text)] focus:outline-none py-1" autocomplete="off" />
-            <button type="submit" class="btn-util px-2.5 py-1 text-[10.5px] shrink-0">Park</button>
+            <button type="submit" title="Save distracting thought so you can stay focused" class="btn-util px-2.5 py-1 text-[10.5px] shrink-0">Park</button>
           </form>
         </div>
       </div>

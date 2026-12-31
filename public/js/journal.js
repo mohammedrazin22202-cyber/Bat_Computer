@@ -315,7 +315,7 @@ export function renderJournalView({
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" id="jrn-export-md" class="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5" title="Download all entries as Markdown">${ICONS.download} Export .md</button>
-          <button type="button" id="jrn-new-btn" class="btn-primary px-3.5 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} New Entry</button>
+          <button type="button" id="jrn-new-btn" title="Start a blank journal entry" class="btn-primary px-3.5 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} New Entry</button>
         </div>
       </div>
 
@@ -347,8 +347,8 @@ export function renderJournalView({
         ${zen ? '' : `
           <aside class="lg:col-span-4 panel p-4 space-y-3">
             <div class="flex items-center gap-2">
-              <button type="button" data-jrn-view="entries" class="flex-1 py-1.5 rounded text-xs mono border cursor-pointer ${!showOneLiners ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">Entries (${entries.length})</button>
-              <button type="button" data-jrn-view="oneliners" class="flex-1 py-1.5 rounded text-xs mono border cursor-pointer ${showOneLiners ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">1-Liners (${oneLiners.length})</button>
+              <button type="button" data-jrn-view="entries" title="Show full journal entries" class="flex-1 py-1.5 rounded text-xs mono border cursor-pointer ${!showOneLiners ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">Entries (${entries.length})</button>
+              <button type="button" data-jrn-view="oneliners" title="Show One-Line-a-Day notes to expand into full entries" class="flex-1 py-1.5 rounded text-xs mono border cursor-pointer ${showOneLiners ? 'border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)] font-semibold' : 'border-[var(--line)] text-[var(--text-dim)]'}">1-Liners (${oneLiners.length})</button>
             </div>
 
             ${showOneLiners ? `
@@ -401,7 +401,7 @@ export function renderJournalView({
               <div class="flex items-center gap-1.5">
                 <button type="button" id="jrn-prompt-btn" class="btn-secondary px-2.5 py-1 text-xs" title="Insert a reflection prompt">Prompt</button>
                 <button type="button" id="jrn-mic-btn" class="btn-secondary px-2.5 py-1 text-xs" title="Dictate with microphone">Mic</button>
-                <button type="button" id="jrn-pin-btn" class="${active.pinned ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1 text-xs">${active.pinned ? '★ Pinned' : 'Pin'}</button>
+                <button type="button" id="jrn-pin-btn" title="Pin this entry to the top of your journal list" class="${active.pinned ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1 text-xs">${active.pinned ? '★ Pinned' : 'Pin'}</button>
                 <button type="button" id="jrn-copy-btn" class="btn-icon p-1.5" title="Copy entry as Markdown">${ICONS.copy}</button>
                 <button type="button" id="jrn-zen-btn" class="btn-icon p-1.5 ${zen ? 'text-[var(--amber)]' : ''}" title="${zen ? 'Exit focus write mode' : 'Expand focus write mode'}">${ICONS.expand}</button>
                 <button type="button" id="jrn-del-btn" class="btn-icon btn-icon-danger p-1.5" title="Delete entry">${ICONS.trash}</button>
@@ -412,7 +412,7 @@ export function renderJournalView({
             <div class="flex items-center gap-1.5 overflow-x-auto scroll-thin pb-0.5">
               <span class="mono text-[9.5px] uppercase tracking-wider text-[var(--text-dim)] shrink-0 mr-1">Templates:</span>
               ${JOURNAL_TEMPLATES.map((t) => `
-                <button type="button" data-jrn-tpl="${t.id}" class="px-2 py-0.5 rounded text-[10.5px] mono border border-[var(--line)] text-[var(--text-sec)] hover:border-[var(--amber-line)] hover:text-[var(--amber)] cursor-pointer whitespace-nowrap shrink-0 transition">${esc(t.label)}</button>
+                <button type="button" data-jrn-tpl="${t.id}" title="Insert ${esc(t.label)} template" class="px-2 py-0.5 rounded text-[10.5px] mono border border-[var(--line)] text-[var(--text-sec)] hover:border-[var(--amber-line)] hover:text-[var(--amber)] cursor-pointer whitespace-nowrap shrink-0 transition">${esc(t.label)}</button>
               `).join('')}
             </div>
 
@@ -423,7 +423,7 @@ export function renderJournalView({
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1 flex-wrap">
                 ${JOURNAL_MOODS.map((m) => `
-                  <button type="button" data-jrn-mood="${m.id}" class="mood-btn ${active.mood === m.id ? 'on' : ''}">${esc(m.label)}</button>
+                  <button type="button" data-jrn-mood="${m.id}" title="Tag this entry’s mood as ${esc(m.label)}" class="mood-btn ${active.mood === m.id ? 'on' : ''}">${esc(m.label)}</button>
                 `).join('')}
               </div>
               <input id="jrn-tags" value="${esc((active.tags || []).join(', '))}" placeholder="tags: work, lesson, ramadan" class="field px-2.5 py-1 text-[11px] mono w-full sm:w-52" />

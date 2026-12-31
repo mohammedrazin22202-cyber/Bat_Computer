@@ -164,10 +164,9 @@ export class Holo3D {
 
       const width = rect.width, height = rect.height;
       const cx = width / 2, cy = height / 2 + 2;
-      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      const amber = isLight ? '158,107,5' : '242,184,36';
-      const red = isLight ? '185,28,28' : '224,49,49';
-      const steel = isLight ? '90,95,105' : '155,165,180';
+      const amber = '242,184,36';
+      const red = '224,49,49';
+      const steel = '155,165,180';
       const state = getState();
 
       if (!this.dragging) {
@@ -187,15 +186,13 @@ export class Holo3D {
       this.hits = [];
       ctx.clearRect(0, 0, width, height);
 
-      // Dramatic spotlight pool behind emblem (skipped in light mode so canvas blends seamlessly)
-      if (!isLight) {
-        const spot = ctx.createRadialGradient(cx, cy - 12, 8, cx, cy, Math.max(width, height) * 0.52);
-        spot.addColorStop(0, 'rgba(224,49,49,0.20)');
-        spot.addColorStop(0.42, 'rgba(242,184,36,0.08)');
-        spot.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = spot;
-        ctx.fillRect(0, 0, width, height);
-      }
+      // Dramatic spotlight pool behind emblem
+      const spot = ctx.createRadialGradient(cx, cy - 12, 8, cx, cy, Math.max(width, height) * 0.52);
+      spot.addColorStop(0, 'rgba(224,49,49,0.20)');
+      spot.addColorStop(0.42, 'rgba(242,184,36,0.08)');
+      spot.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = spot;
+      ctx.fillRect(0, 0, width, height);
 
       // Compass emitter rings on floor
       drawCompassRing(cx, cy, fov, dist, 138, `rgba(${amber}, 0.28)`, `rgba(${amber}, 0.45)`, 76);
@@ -267,7 +264,7 @@ export class Holo3D {
           const nz = n[2] * sideSign;
           const dotKey = Math.max(0, n[0] * -0.55 + n[1] * -0.42 + nz * 0.72);
           const dotRim = Math.max(0, n[0] * 0.72 + n[1] * -0.25 + nz * 0.35);
-          const base = isLight ? 30 : 12;
+          const base = 12;
           const r = Math.round(base + dotKey * 46 + dotRim * 28);
           const g = Math.round(base + 2 + dotKey * 50 + dotRim * 24);
           const b = Math.round(base + 7 + dotKey * 58 + dotRim * 16);
@@ -345,8 +342,8 @@ export class Holo3D {
             b, lit,
             ...drawBox(cx, cy, fov, dist, b.x, b.z, b.w, dynH,
               b.isWayne ? `rgba(${amber}, 0.94)` : b.isArkham ? `rgba(${red}, 0.85)` : lit ? `rgba(${amber}, 0.42)` : `rgba(${steel}, 0.14)`,
-              b.isWayne ? `rgba(${amber}, 0.38)` : b.isArkham ? `rgba(${red}, 0.25)` : lit ? `rgba(${amber}, 0.14)` : `rgba(14, 15, 20, ${isLight ? 0.55 : 0.94})`,
-              b.isWayne ? `rgba(${amber}, 0.22)` : b.isArkham ? `rgba(${red}, 0.14)` : lit ? `rgba(${amber}, 0.08)` : `rgba(8, 9, 12, ${isLight ? 0.4 : 0.96})`,
+              b.isWayne ? `rgba(${amber}, 0.38)` : b.isArkham ? `rgba(${red}, 0.25)` : lit ? `rgba(${amber}, 0.14)` : 'rgba(14, 15, 20, 0.94)',
+              b.isWayne ? `rgba(${amber}, 0.22)` : b.isArkham ? `rgba(${red}, 0.14)` : lit ? `rgba(${amber}, 0.08)` : 'rgba(8, 9, 12, 0.96)',
               b.isWayne ? `rgba(${amber}, 1)` : b.isArkham ? `rgba(${red}, 0.9)` : lit ? `rgba(${amber}, 0.55)` : `rgba(${steel}, 0.24)`, 76)
           };
         }).filter((m) => m.faces);
@@ -423,7 +420,7 @@ export class Holo3D {
           placed.push({ x: lx, y: ly });
           ctx.font = '600 10px Consolas, ui-monospace, monospace';
           ctx.textAlign = 'center';
-          ctx.fillStyle = isLight ? '#111113' : '#eceef2';
+          ctx.fillStyle = '#eceef2';
           ctx.fillText(`${m.it.label} ${m.it.pct}%`, lx, ly);
           this.hits.push({ x: m.top.x, y: m.top.y, r: 24, tab: m.it.tab });
         });

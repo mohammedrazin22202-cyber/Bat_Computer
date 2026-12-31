@@ -128,11 +128,11 @@ export function renderNutritionView({ state, dateKey, todayKey, esc, ICONS, svgR
           <button type="button" id="nut-prev-day" class="btn-secondary px-2 py-1 text-xs" title="Previous day">${ICONS.prev}</button>
           <input id="nut-date" type="date" value="${esc(dateKey)}" class="field px-2.5 py-1 text-xs mono" />
           <button type="button" id="nut-next-day" class="btn-secondary px-2 py-1 text-xs" title="Next day">${ICONS.next}</button>
-          ${dateKey !== todayKey ? `<button type="button" id="nut-today-btn" class="btn-secondary px-2.5 py-1 text-xs">Today</button>` : ''}
+          ${dateKey !== todayKey ? `<button type="button" id="nut-today-btn" title="Jump back to today’s food log" class="btn-secondary px-2.5 py-1 text-xs">Today</button>` : ''}
         </div>
         <div class="flex items-center gap-2">
           ${infoBtn('body-nutrition')}
-          <button type="button" id="nut-targets-btn" class="btn-secondary px-3 py-1.5 text-xs">Edit Targets</button>
+          <button type="button" id="nut-targets-btn" title="Set daily calorie, protein, carbs & fat targets" class="btn-secondary px-3 py-1.5 text-xs">Edit Targets</button>
         </div>
       </div>
 
@@ -205,7 +205,7 @@ export function renderNutritionView({ state, dateKey, todayKey, esc, ICONS, svgR
           <input name="protein" type="number" min="0" max="500" step="1" placeholder="P (g)" class="field px-2 py-2 text-xs mono col-span-1 sm:col-span-1" title="Protein (grams)" />
           <input name="carbs" type="number" min="0" max="800" step="1" placeholder="C (g)" class="field px-2 py-2 text-xs mono col-span-1 sm:col-span-1" title="Carbs (grams)" />
           <input name="fat" type="number" min="0" max="300" step="1" placeholder="F (g)" class="field px-2 py-2 text-xs mono col-span-1 sm:col-span-1" title="Fat (grams)" />
-          <button type="submit" class="btn-primary px-3 py-2 text-xs col-span-1 sm:col-span-1">Add</button>
+          <button type="submit" title="Log this food item" class="btn-primary px-3 py-2 text-xs col-span-1 sm:col-span-1">Add</button>
         </form>
 
         <!-- Quick-Add Staples & Saved Favorites -->

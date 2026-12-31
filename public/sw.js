@@ -1,4 +1,4 @@
-const CACHE_NAME = 'batcomputer-v14';
+const CACHE_NAME = 'batcomputer-v24';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

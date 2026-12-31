@@ -186,8 +186,8 @@ export function renderProtocolsView({ state, todayKey, hasRevert, esc, ICONS }) 
           <p class="text-xs text-[var(--text-muted)]">One-click automated overrides for headaches, low energy, sickness, travel, or crises. Full preview & revert.</p>
         </div>
         <div class="flex items-center gap-2">
-          ${hasRevert ? `<button id="btn-revert-proto" class="btn-secondary px-3 py-1.5 text-xs">Revert Last Protocol</button>` : ''}
-          <button id="btn-new-proto" class="btn-primary px-3 py-1.5 text-xs">+ Custom Protocol</button>
+          ${hasRevert ? `<button id="btn-revert-proto" title="Undo the last activated protocol and restore moved tasks" class="btn-secondary px-3 py-1.5 text-xs">Revert Last Protocol</button>` : ''}
+          <button id="btn-new-proto" title="Create your own automated contingency plan" class="btn-primary px-3 py-1.5 text-xs">+ Custom Protocol</button>
         </div>
       </div>
 
@@ -210,7 +210,7 @@ export function renderProtocolsView({ state, todayKey, hasRevert, esc, ICONS }) 
                   ${prev.effects.map((ef) => `<li class="mono text-[10px] text-[var(--text-sec)]">→ ${esc(ef)}</li>`).join('') || `<li class="mono text-[10px] text-[var(--text-dim)]">No automated mutations</li>`}
                 </ul>
               </div>
-              <button data-run-proto="${p.id}" class="${p.severity === 'crimson' ? 'btn-danger' : p.severity === 'calm' ? 'btn-habit-go' : 'btn-primary'} w-full py-2 text-xs">Activate Protocol</button>
+              <button data-run-proto="${p.id}" title="Preview affected tasks & activate this protocol" class="${p.severity === 'crimson' ? 'btn-danger' : p.severity === 'calm' ? 'btn-habit-go' : 'btn-primary'} w-full py-2 text-xs">Activate Protocol</button>
             </article>
           `;
         }).join('')}
