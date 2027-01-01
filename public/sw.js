@@ -1,10 +1,11 @@
-const CACHE_NAME = 'batcomputer-v24';
+const CACHE_NAME = 'batcomputer-v27';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/manifest.json',
   '/icon.svg',
+  '/oracle-icon.png',
   '/js/app.js',
   '/js/utils.js',
   '/js/api.js',

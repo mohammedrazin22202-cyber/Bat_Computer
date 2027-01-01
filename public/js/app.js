@@ -196,7 +196,7 @@ function playBootIntro(force = false) {
   if (!root) return;
   root.innerHTML = `
     <div id="boot-overlay" role="presentation" title="Click to enter">
-      <div class="boot-bat">${ICONS.bat.replace('w-8 h-3.5', 'w-full h-auto')}</div>
+      <div class="boot-bat flex justify-center"><img src="/oracle-icon.png" alt="Oracle" class="w-24 h-24 rounded-2xl object-cover shadow-2xl" /></div>
       <div class="boot-lines">
         <span>Gotham Network · Encrypted Link</span>
         <span>Case Archive · 2027 Ready</span>
@@ -497,6 +497,8 @@ function computeLoginStats() {
 async function recordDailyLogin() {
   const nowIso = new Date().toISOString();
   const dk = isoDate(new Date());
+  // Fresh 2027 launch — start counting daily logins strictly from 2027-01-01
+  if (dk < '2027-01-01') return;
   state.meta = state.meta || {};
   const log = { ...(state.meta.loginLog || {}) };
   if (log[dk]) {
@@ -961,9 +963,7 @@ function renderHeader() {
     <aside class="cmd-rail ${railCollapsed ? 'collapsed' : ''}" aria-label="Main navigation">
       <div class="space-y-7">
         <button id="rail-bat-brand" data-tab="overview" title="Click for Command Center · Right-click for tools, Accent & SOS" class="rail-brand flex items-center gap-3 w-full text-left cursor-pointer px-1">
-          <div class="w-10 h-9 shrink-0 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">
-            ${ICONS.bat}
-          </div>
+          <img src="/oracle-icon.png" alt="Oracle" class="w-10 h-10 shrink-0 rounded-lg object-cover" />
           <div class="rail-meta min-w-0">
             <div class="display text-base font-bold tracking-[0.12em] uppercase leading-none text-[var(--text)]">Batcomputer</div>
             <div class="mono text-[10px] text-[var(--text-dim)] mt-1 flex items-center gap-1.5">
@@ -1001,7 +1001,7 @@ function renderHeader() {
     <!-- Mobile Topbar + Zero-Scroll 5-Icon Bottom Dock -->
     <div class="mobile-topbar">
       <button data-tab="overview" class="flex items-center gap-2.5 cursor-pointer">
-        <div class="w-9 h-8 rounded-lg flex items-center justify-center border border-[var(--amber-line)] bg-[var(--amber-soft)] text-[var(--amber)]">${ICONS.bat}</div>
+        <img src="/oracle-icon.png" alt="Oracle" class="w-8 h-8 shrink-0 rounded-lg object-cover" />
         <span class="display text-base font-bold tracking-[0.1em] uppercase">Batcomputer</span>
       </button>
       <div class="flex items-center gap-1">
@@ -6232,7 +6232,7 @@ async function ensureAuthenticated() {
       document.getElementById('app').innerHTML = `
         <div class="min-h-screen flex items-center justify-center p-4">
           <form id="auth-form" class="panel p-7 w-full max-w-sm space-y-4 text-center">
-            <div class="w-12 h-10 mx-auto text-[var(--amber)]">${ICONS.bat}</div>
+            <img src="/oracle-icon.png" alt="Oracle" class="w-16 h-16 mx-auto rounded-2xl object-cover" />
             <h1 class="display text-xl font-bold tracking-[0.06em]">Batcomputer Locked</h1>
             <p class="mono text-[11px] text-[var(--text-dim)]">Enter passcode to access your 2027 planner.</p>
             <input name="passcode" type="password" required autofocus placeholder="Passcode" class="field w-full px-3 py-2 text-sm text-center" />
