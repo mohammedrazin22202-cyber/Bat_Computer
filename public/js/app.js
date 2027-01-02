@@ -38,6 +38,7 @@ import {
   renderJournalListMarkup, renderJournalView
 } from './journal.js';
 import { infoBtn, infoBox, toggleInfoInPlace, setAllInfoOpen } from './info-tabs.js';
+import { attachHoldConfirm, initMagneticButtons, snapshotActivePills, syncInteractions, triggerSquash } from './interactions.js';
 
 // Single delegated click listener — toggles ANY mini info tab or weekly priorities in 0ms without re-rendering!
 document.addEventListener('click', (e) => {
@@ -782,7 +783,13 @@ function confirmDialog(title, message, confirmLabel = 'Confirm') {
     const onK = (e) => { if (e.key === 'Escape') finish(false); };
     window.addEventListener('keydown', onK);
     document.getElementById('cf-no').onclick = () => finish(false);
-    document.getElementById('cf-yes').onclick = () => finish(true);
+    attachHoldConfirm(document.getElementById('cf-yes'), {
+      durationMs: 1100,
+      tone: 'danger',
+      holdLabel: 'Keep holding…',
+      onCompleteAudio: () => caveAudio.confirm(),
+      onConfirm: () => finish(true)
+    });
     document.getElementById('cf-bg').onclick = (e) => { if (e.target.id === 'cf-bg') finish(false); };
   });
 }
@@ -1204,7 +1211,7 @@ function renderOverview() {
               <p class="mono text-[10.5px] uppercase tracking-wider text-[var(--text-dim)] flex items-center gap-1.5">Today’s Habits (${st.habitPct}% last 7d) ${infoBtn('cmd-habits')}${disc.floorMode ? ' · <span class="text-[var(--amber)]">Floor Mode</span>' : ''}${(state.meta?.freezeDates || []).includes(todayKey) ? ' · <span class="text-sky-300">Frozen</span>' : ''}</p>
               <div class="flex items-center gap-2 flex-wrap">
                 ${disc.twiceRisk.slice(0, 2).map((r) => `<button data-floor-habit="${r.habit.id}" class="btn-rescue px-2 py-0.5 text-[10px]" title="Log smaller minimum target to prevent two misses in a row">Save ${esc(r.habit.name)}</button>`).join('')}
-                <button id="btn-floor-mode" class="btn-util px-2 py-0.5 text-[10.5px] ${disc.floorMode ? 'text-[var(--amber)] border-[var(--amber-line)]' : ''}" title="${disc.floorMode ? 'Switch back to full daily habit targets' : 'Low-energy day mode: lower today’s targets to protect your streak'}">${disc.floorMode ? 'Exit Floor' : 'Floor Mode'}</button>
+                <button id="btn-floor-mode" type="button" role="switch" aria-checked="${disc.floorMode ? 'true' : 'false'}" class="squash-switch ${disc.floorMode ? 'on' : ''}" title="${disc.floorMode ? 'Switch back to full daily habit targets' : 'Low-energy day mode: lower today’s targets to protect your streak'}"><span class="squash-track" aria-hidden="true"><span class="squash-thumb"></span></span><span>Floor Mode</span></button>
                 <button data-tab="habits" class="mono text-[11px] text-[var(--amber)] hover:underline cursor-pointer" title="Open weekly habit matrix and streak history">Weekly grid →</button>
               </div>
             </div>
@@ -1698,7 +1705,7 @@ function renderHabits() {
               <button id="hab-next" title="Next week" class="btn-icon p-1.5">${ICONS.next}</button>
             </div>
             ${habitWeekOffset !== 0 ? `<button id="hab-today" class="btn-secondary px-2.5 py-1.5 text-xs">This week</button>` : ''}
-            <button id="btn-freeze-today" class="${(state.meta?.freezeDates || []).includes(todayKey) ? 'btn-habit-go' : 'btn-secondary'} px-2.5 py-1.5 text-xs" title="Freeze streak for sick/travel day">${(state.meta?.freezeDates || []).includes(todayKey) ? 'Day Frozen' : 'Freeze Day'}</button>
+            <button id="btn-freeze-today" type="button" role="switch" aria-checked="${(state.meta?.freezeDates || []).includes(todayKey) ? 'true' : 'false'}" class="squash-switch ${(state.meta?.freezeDates || []).includes(todayKey) ? 'on' : ''}" title="Freeze streak for sick/travel day"><span class="squash-track" aria-hidden="true"><span class="squash-thumb"></span></span><span class="squash-switch-label">${(state.meta?.freezeDates || []).includes(todayKey) ? 'Frozen' : 'Freeze'}</span></button>
             <button id="btn-new-habit" class="btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5">${ICONS.plus} Add habit</button>
           </div>
         </div>
@@ -4040,6 +4047,7 @@ function bindTodoListEvents() {
   });
 }
 
+let lastRenderedRoute = '';
 function render() {
   // Normalize deep links into clean 5-tab hubs
   if (activeTab === 'today') { activeTab = 'tasks'; tasksMode = 'tasks'; }
@@ -4068,9 +4076,16 @@ function render() {
     groceries: renderGroceries,
     training: renderTraining
   };
-  document.getElementById('app').innerHTML = `<div class="shell">${renderHeader()}<main class="main-stage">${(views[activeTab] || renderOverview)()}</main></div>`;
+  const appEl = document.getElementById('app');
+  const routeKey = `${activeTab}:${tasksMode}:${progressMode}:${bodyMode}`;
+  const isSameRoute = routeKey === lastRenderedRoute;
+  lastRenderedRoute = routeKey;
+  appEl.classList.toggle('no-view-fade', isSameRoute);
+  snapshotActivePills();
+  appEl.innerHTML = `<div class="shell">${renderHeader()}<main class="main-stage">${(views[activeTab] || renderOverview)()}</main></div>`;
   document.getElementById('tip')?.classList.add('hidden');
   bindEvents();
+  syncInteractions(appEl);
   if (activeTab === 'overview') {
     holo.mount(document.getElementById('holo-canvas'), () => state, (tab) => { activeTab = tab; render(); }, isHabitDone);
   } else {
@@ -4220,13 +4235,19 @@ async function openBackupsModal() {
     toast(r.ok ? 'Snapshot created' : 'Snapshot failed', { tone: r.ok ? 'ok' : 'urgent' });
     openBackupsModal();
   };
+  initMagneticButtons(root);
   root.querySelectorAll('[data-restore-bk]').forEach((btn) => {
-    btn.onclick = async () => {
-      if (!window.confirm(`Restore database to ${btn.dataset.restoreBk}?`)) return;
-      const r = await fetch('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: btn.dataset.restoreBk }) });
-      if (r.ok) { root.innerHTML = ''; toast('Snapshot restored — reloading…', { tone: 'ok' }); setTimeout(() => location.reload(), 600); }
-      else toast('Restore failed', { tone: 'urgent' });
-    };
+    attachHoldConfirm(btn, {
+      durationMs: 1100,
+      tone: 'danger',
+      holdLabel: 'Hold to restore…',
+      onCompleteAudio: () => caveAudio.confirm(),
+      onConfirm: async () => {
+        const r = await fetch('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: btn.dataset.restoreBk }) });
+        if (r.ok) { root.innerHTML = ''; toast('Snapshot restored — reloading…', { tone: 'ok' }); setTimeout(() => location.reload(), 600); }
+        else toast('Restore failed', { tone: 'urgent' });
+      }
+    });
   });
 }
 
@@ -4705,24 +4726,30 @@ function bindEvents() {
     document.getElementById('btn-new-todo')?.addEventListener('click', () => openTodoModal());
     document.querySelectorAll('[data-todo-view]').forEach((b) => { b.onclick = () => { todoView = b.dataset.todoView; render(); }; });
     document.querySelectorAll('[data-todo-filter]').forEach((b) => { b.onclick = () => { todoFilter = b.dataset.todoFilter; render(); }; });
-    document.getElementById('btn-clear-done')?.addEventListener('click', async () => {
-      const done = state.todos.filter((t) => t.completed);
-      if (!done.length) return;
-      const todayKey = isoDate(new Date());
-      const newlyArchived = done.map((t) => ({ id: t.id, title: t.title, category: t.category || 'Life', priority: t.priority || 'standard', completedAt: todayKey, focusMins: Number(t.focusMins || 0), goalId: t.goalId || '' }));
-      const prevArchive = [...(state.meta?.archivedTodos || [])];
-      state.meta = { ...(state.meta || {}), archivedTodos: [...newlyArchived, ...prevArchive].slice(0, 500) };
-      state.todos = state.todos.filter((t) => !t.completed);
-      pushUndo(`archive ${done.length} tasks`, async () => {
-        state.todos.push(...done);
-        state.meta.archivedTodos = prevArchive;
-        await Promise.all(done.map((t) => sync.send('POST', '/api/todos', t, state)));
-        await sync.send('PATCH', '/api/meta', { archivedTodos: prevArchive }, state);
-      });
-      render();
-      await Promise.all(done.map((t) => sync.send('DELETE', `/api/todos/${t.id}`, undefined, state)));
-      await sync.send('PATCH', '/api/meta', { archivedTodos: state.meta.archivedTodos }, state);
-      toast(`Archived ${done.length} task(s) to Victory Archive`, { tone: 'ok', undoable: true });
+    attachHoldConfirm(document.getElementById('btn-clear-done'), {
+      durationMs: 800,
+      tone: 'amber',
+      holdLabel: 'Hold to clear…',
+      onCompleteAudio: () => caveAudio.confirm(),
+      onConfirm: async () => {
+        const done = state.todos.filter((t) => t.completed);
+        if (!done.length) return;
+        const todayKey = isoDate(new Date());
+        const newlyArchived = done.map((t) => ({ id: t.id, title: t.title, category: t.category || 'Life', priority: t.priority || 'standard', completedAt: todayKey, focusMins: Number(t.focusMins || 0), goalId: t.goalId || '' }));
+        const prevArchive = [...(state.meta?.archivedTodos || [])];
+        state.meta = { ...(state.meta || {}), archivedTodos: [...newlyArchived, ...prevArchive].slice(0, 500) };
+        state.todos = state.todos.filter((t) => !t.completed);
+        pushUndo(`archive ${done.length} tasks`, async () => {
+          state.todos.push(...done);
+          state.meta.archivedTodos = prevArchive;
+          await Promise.all(done.map((t) => sync.send('POST', '/api/todos', t, state)));
+          await sync.send('PATCH', '/api/meta', { archivedTodos: prevArchive }, state);
+        });
+        render();
+        await Promise.all(done.map((t) => sync.send('DELETE', `/api/todos/${t.id}`, undefined, state)));
+        await sync.send('PATCH', '/api/meta', { archivedTodos: state.meta.archivedTodos }, state);
+        toast(`Archived ${done.length} task(s) to Victory Archive`, { tone: 'ok', undoable: true });
+      }
     });
     document.getElementById('quick-todo')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -5027,13 +5054,21 @@ function bindEvents() {
         await sync.send('PATCH', '/api/meta', { habitStacks: state.meta.habitStacks }, state);
       };
     });
-    document.getElementById('btn-freeze-today')?.addEventListener('click', async () => {
+    document.getElementById('btn-freeze-today')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
       const todayKey = isoDate(new Date());
       const cur = new Set(state.meta?.freezeDates || []);
       const wasFrozen = cur.has(todayKey);
+      const nextFrozen = !wasFrozen;
       if (wasFrozen) cur.delete(todayKey); else cur.add(todayKey);
       state.meta = { ...(state.meta || {}), freezeDates: [...cur].sort() };
-      render();
+      // Update switch in place so the page doesn't flash and the squash animation plays uninterrupted
+      btn.classList.toggle('on', nextFrozen);
+      btn.setAttribute('aria-checked', nextFrozen ? 'true' : 'false');
+      const lbl = btn.querySelector('.squash-switch-label');
+      if (lbl) lbl.textContent = nextFrozen ? 'Frozen' : 'Freeze';
+      caveAudio.tick();
+      triggerSquash(btn, nextFrozen ? 'on' : 'off');
       await sync.send('PATCH', '/api/meta', { freezeDates: state.meta.freezeDates }, state);
       toast(wasFrozen ? 'Day unfrozen' : 'Streak frozen for today (vacation/recovery)', { tone: 'ok' });
     });
@@ -5661,13 +5696,19 @@ function bindEvents() {
       };
     });
     document.querySelectorAll('[data-del-proto]').forEach((b) => {
-      b.onclick = async () => {
-        const cur = state.meta?.protocols?.length ? [...state.meta.protocols] : [...DEFAULT_PROTOCOLS];
-        state.meta.protocols = cur.filter((x) => x.id !== b.dataset.delProto);
-        render();
-        await sync.send('PATCH', '/api/meta', { protocols: state.meta.protocols }, state);
-        toast('Protocol removed');
-      };
+      attachHoldConfirm(b, {
+        durationMs: 800,
+        variant: 'ring',
+        tone: 'danger',
+        onCompleteAudio: () => caveAudio.confirm(),
+        onConfirm: async () => {
+          const cur = state.meta?.protocols?.length ? [...state.meta.protocols] : [...DEFAULT_PROTOCOLS];
+          state.meta.protocols = cur.filter((x) => x.id !== b.dataset.delProto);
+          render();
+          await sync.send('PATCH', '/api/meta', { protocols: state.meta.protocols }, state);
+          toast('Protocol removed');
+        }
+      });
     });
     document.getElementById('btn-new-proto')?.addEventListener('click', () => {
       openModal({
@@ -5744,14 +5785,20 @@ function bindEvents() {
       if (!txt) return toast('Nothing left to buy');
       try { await navigator.clipboard.writeText(txt); toast('Shopping list copied', { tone: 'ok' }); } catch (_) { toast('Copy blocked by browser', { tone: 'urgent' }); }
     });
-    document.getElementById('btn-clear-groc')?.addEventListener('click', async () => {
-      const removed = state.groceries.filter((g) => g.checked);
-      state.groceries = state.groceries.filter((g) => !g.checked);
-      pushUndo(`clear ${removed.length} items`, async () => { state.groceries.push(...removed); await Promise.all(removed.map((g) => sync.send('POST', '/api/groceries', g, state))); });
-      render();
-      if (sync.apiMode) await sync.send('POST', '/api/groceries/clear-checked', undefined, state);
-      else sync.saveLocal(state);
-      toast(`Cleared ${removed.length} items`, { undoable: true });
+    attachHoldConfirm(document.getElementById('btn-clear-groc'), {
+      durationMs: 800,
+      tone: 'amber',
+      holdLabel: 'Hold to clear…',
+      onCompleteAudio: () => caveAudio.confirm(),
+      onConfirm: async () => {
+        const removed = state.groceries.filter((g) => g.checked);
+        state.groceries = state.groceries.filter((g) => !g.checked);
+        pushUndo(`clear ${removed.length} items`, async () => { state.groceries.push(...removed); await Promise.all(removed.map((g) => sync.send('POST', '/api/groceries', g, state))); });
+        render();
+        if (sync.apiMode) await sync.send('POST', '/api/groceries/clear-checked', undefined, state);
+        else sync.saveLocal(state);
+        toast(`Cleared ${removed.length} items`, { undoable: true });
+      }
     });
     document.querySelectorAll('[data-staple]').forEach((b) => {
       b.onclick = async () => {
