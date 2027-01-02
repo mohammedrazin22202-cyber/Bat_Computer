@@ -1,4 +1,4 @@
-const CACHE_NAME = 'batcomputer-v27';
+const CACHE_NAME = 'batcomputer-v31';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -29,7 +29,8 @@ const STATIC_ASSETS = [
   '/js/deen.js',
   '/js/protocols.js',
   '/js/journal.js',
-  '/js/info-tabs.js'
+  '/js/info-tabs.js',
+  '/js/interactions.js'
 ];
 
 self.addEventListener('install', (event) => {
