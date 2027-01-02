@@ -205,6 +205,7 @@ body {
 .mono { font-family: var(--mono-font); font-variant-numeric: tabular-nums; }
 
 .fade-in { animation: fadeUp 0.2s ease-out; }
+.no-view-fade .fade-in { animation: none !important; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 
 /* Clean matte smoked-obsidian panel (ZERO moiré banding!) */
@@ -1061,4 +1062,436 @@ body.is-focusing .shell:hover {
   .cmd-rail, .mobile-topbar, .mobile-dock, #toast-root, #focus-root, #scene-bg, #scene-signal, #bat-signal-sky, #scene-rain, #scene-scrim { display: none !important; }
   body { background: #fff !important; color: #000 !important; }
   .panel, .panel-inset { background: #fff !important; border: 1px solid #cbd5e1 !important; color: #000 !important; box-shadow: none !important; }
+}
+
+/* ==========================================================================
+   Tactile Micro-Interactions
+   1. Toggle Squash      (elastic squash & stretch + sliding pill switch)
+   2. Hold to Confirm    (bar / radial progress press-and-hold guard)
+   3. Magnetic Button    (cursor-tracked magnetic pull & specular glow)
+   4. Tab Pill Glide     (fluid sliding active indicator across re-renders)
+   ========================================================================== */
+
+/* --- 1. Toggle Squash --- */
+@keyframes toggleSquashOn {
+  0%   { transform: scale(1, 1); }
+  22%  { transform: scale(1.28, 0.72); }
+  48%  { transform: scale(0.86, 1.18); }
+  72%  { transform: scale(1.08, 0.93); }
+  100% { transform: scale(1, 1); }
+}
+@keyframes toggleSquashOff {
+  0%   { transform: scale(1, 1); }
+  24%  { transform: scale(0.80, 1.20); }
+  54%  { transform: scale(1.14, 0.88); }
+  78%  { transform: scale(0.96, 1.04); }
+  100% { transform: scale(1, 1); }
+}
+
+.check,
+[data-toggle-habit],
+.info-toggle,
+.mood-btn,
+.deen-prayer-card {
+  transform-origin: center;
+}
+
+.check:active,
+[data-toggle-habit]:active,
+.info-toggle:active,
+.mood-btn:active,
+.deen-prayer-card:active {
+  transform: scale(1.18, 0.80);
+  transition: transform 0.08s ease;
+}
+
+/* Disable always-on mount pop so only the toggled control squashes */
+.check.on {
+  animation: none;
+}
+.is-squashing {
+  animation: toggleSquashOn 0.38s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
+}
+.is-squashing-off {
+  animation: toggleSquashOff 0.34s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
+}
+
+/* Native checkbox squash accent */
+input[type="checkbox"] {
+  accent-color: var(--amber);
+  transform-origin: center;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+input[type="checkbox"]:active {
+  transform: scale(1.22, 0.78);
+}
+
+/* Sliding hardware pill switch with elastic GPU thumb stretch & squash */
+.squash-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 2px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--card-soft);
+  color: var(--text-sec);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.squash-switch:hover {
+  border-color: var(--amber-line);
+  color: var(--text);
+}
+.squash-switch.on {
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.squash-track {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.squash-switch.on .squash-track {
+  background: linear-gradient(180deg, #ffe066 0%, #f4c430 100%);
+  border-color: #ffe88a;
+  box-shadow: 0 0 12px -2px rgba(244, 196, 48, 0.65);
+}
+.squash-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  transform: translate3d(0, 0, 0) scale(1, 1);
+  transform-origin: center;
+  will-change: transform;
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease;
+}
+.squash-switch.on .squash-thumb {
+  transform: translate3d(18px, 0, 0) scale(1, 1);
+  background: #0a0b0e;
+}
+.squash-switch:not(.is-squashing):not(.is-squashing-off):active .squash-thumb {
+  transform: translate3d(2px, 0, 0) scale(1.32, 0.80);
+}
+.squash-switch.on:not(.is-squashing):not(.is-squashing-off):active .squash-thumb {
+  transform: translate3d(16px, 0, 0) scale(1.32, 0.80);
+}
+.squash-switch.is-squashing .squash-thumb {
+  animation: thumbSquashRight 0.40s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+.squash-switch.is-squashing-off .squash-thumb {
+  animation: thumbSquashLeft 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+.squash-switch.is-squashing,
+.squash-switch.is-squashing-off {
+  animation: none !important;
+}
+@keyframes thumbSquashRight {
+  0%   { transform: translate3d(0, 0, 0) scale(1, 1); }
+  28%  { transform: translate3d(9px, 0, 0) scale(1.48, 0.74); }
+  58%  { transform: translate3d(19px, 0, 0) scale(0.76, 1.24); }
+  80%  { transform: translate3d(17.5px, 0, 0) scale(1.09, 0.92); }
+  100% { transform: translate3d(18px, 0, 0) scale(1, 1); }
+}
+@keyframes thumbSquashLeft {
+  0%   { transform: translate3d(18px, 0, 0) scale(1, 1); }
+  28%  { transform: translate3d(9px, 0, 0) scale(1.48, 0.74); }
+  58%  { transform: translate3d(-1px, 0, 0) scale(0.76, 1.24); }
+  80%  { transform: translate3d(0.5px, 0, 0) scale(1.09, 0.92); }
+  100% { transform: translate3d(0, 0, 0) scale(1, 1); }
+}
+
+/* --- 2. Hold to Confirm --- */
+.hold-confirm {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  --hold-p: 0;
+}
+.hold-confirm.hold-bar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  height: auto;
+  opacity: 1;
+  z-index: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hold-p));
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.hold-confirm.hold-bar.hold-tone-danger::before {
+  background: linear-gradient(90deg, rgba(229, 83, 83, 0.55) 0%, rgba(239, 68, 68, 0.88) 100%);
+  box-shadow: inset -2px 0 10px rgba(255, 190, 190, 0.65);
+}
+.hold-confirm.hold-bar.hold-tone-amber::before {
+  background: linear-gradient(90deg, rgba(244, 196, 48, 0.34) 0%, rgba(244, 196, 48, 0.78) 100%);
+  box-shadow: inset -2px 0 10px rgba(255, 232, 138, 0.65);
+}
+.hold-confirm.hold-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  height: 2px;
+  opacity: 1;
+  transform-origin: left center;
+  transform: scaleX(var(--hold-p));
+  background: var(--amber);
+  pointer-events: none;
+  z-index: 2;
+}
+.hold-confirm.hold-bar.hold-tone-danger::after {
+  background: #ff8a8a;
+}
+.hold-confirm .hold-label {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.hold-confirm.hold-bar > svg {
+  position: relative;
+  z-index: 1;
+}
+.hold-confirm.is-holding {
+  transform: scale(0.97);
+  filter: brightness(1.08);
+}
+.hold-confirm.hold-tense {
+  animation: holdTremor 0.09s linear infinite;
+}
+.hold-confirm.hold-done {
+  border-color: var(--ok) !important;
+  color: #08120e !important;
+  background: linear-gradient(180deg, #6ee7b7 0%, #34d399 100%) !important;
+  box-shadow: 0 0 18px -2px rgba(52, 211, 153, 0.78) !important;
+  transform: scale(1.03);
+}
+@keyframes holdTremor {
+  0%, 100% { transform: translate(0, 0) scale(0.97); }
+  25% { transform: translate(-1px, 0.5px) scale(0.97); }
+  50% { transform: translate(1px, -0.5px) scale(0.97); }
+  75% { transform: translate(-0.5px, -0.5px) scale(0.97); }
+}
+
+/* Compact icon button circular hold ring */
+.hold-confirm.hold-ring {
+  border-radius: 999px;
+}
+.hold-confirm.hold-ring::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(from -90deg, var(--crimson) calc(var(--hold-p) * 360deg), transparent 0deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+.hold-confirm.hold-ring.hold-tone-amber::before {
+  background: conic-gradient(from -90deg, var(--amber) calc(var(--hold-p) * 360deg), transparent 0deg);
+}
+
+/* --- 3. Magnetic Button --- */
+.is-magnetic {
+  --mag-x: 0px;
+  --mag-y: 0px;
+  --mag-gx: 50%;
+  --mag-gy: 50%;
+  --mag-glow-o: 0;
+  transform: translate3d(var(--mag-x), var(--mag-y), 0);
+  will-change: transform;
+}
+.is-magnetic.mag-active {
+  transition: filter 0.14s ease, box-shadow 0.18s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.is-magnetic:hover {
+  transform: translate3d(var(--mag-x), calc(var(--mag-y) - 1.5px), 0);
+}
+.is-magnetic:active {
+  transform: translate3d(var(--mag-x), calc(var(--mag-y) + 1px), 0) scale(0.97);
+}
+.is-magnetic:not(.hold-confirm):not(.btn-secondary)::after,
+.btn-primary.is-magnetic:hover::after {
+  background:
+    radial-gradient(120px circle at var(--mag-gx) var(--mag-gy), rgba(255, 255, 255, 0.34), transparent 62%);
+  transform: none;
+  opacity: var(--mag-glow-o);
+  transition: opacity 0.22s ease;
+}
+.tasbih-orb.is-magnetic {
+  transform: translate3d(var(--mag-x), var(--mag-y), 0);
+}
+.tasbih-orb.is-magnetic:active {
+  transform: translate3d(var(--mag-x), var(--mag-y), 0) scale(0.94);
+}
+
+/* --- 4. Tab Pill Glide --- */
+.glide-host {
+  position: relative;
+}
+.glide-host > *:not(.glide-pill) {
+  position: relative;
+  z-index: 1;
+}
+.glide-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition:
+    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+  will-change: transform, width, height;
+}
+.glide-pill.no-anim {
+  transition: none !important;
+}
+
+/* Variant: Desktop sidebar rail */
+.glide-pill--rail {
+  border-radius: 6px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 138, 0.16), 0 0 18px -8px rgba(244, 196, 48, 0.55);
+}
+.glide-host--rail .rail-item.active {
+  background: transparent;
+  border-color: transparent;
+}
+.glide-host--rail .rail-item.active::before {
+  display: none;
+}
+.glide-pill--rail::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+.cmd-rail.collapsed .glide-pill--rail::before {
+  left: -10px;
+}
+
+/* Variant: Mobile bottom dock */
+.glide-pill--dock {
+  border-radius: 6px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+}
+.glide-host--dock .dock-btn.active {
+  background: transparent;
+}
+
+/* Variant: Sub-tab underline glide */
+.glide-pill--underline {
+  background: var(--amber);
+  border-radius: 2px;
+  box-shadow: 0 0 10px rgba(244, 196, 48, 0.55);
+  z-index: 2;
+}
+.glide-host--underline .subtab-btn.active {
+  border-bottom-color: transparent;
+}
+
+/* Variant: Segmented .mode-bar solid amber pill */
+.glide-pill--solid {
+  border-radius: 4px;
+  background: linear-gradient(180deg, #ffe066 0%, #f4c430 100%);
+  box-shadow: 0 2px 10px -3px rgba(244, 196, 48, 0.72);
+}
+.glide-host--solid .btn-mode.active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-on-amber);
+}
+
+/* Variant: List/Board & List/Aisles surface pill */
+.glide-pill--surface {
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 2px 8px -4px rgba(0, 0, 0, 0.7);
+}
+.glide-host--surface [data-todo-view].font-medium,
+.glide-host--surface [data-groc-view].font-medium {
+  background: transparent;
+}
+
+/* Variant: Filter chip row */
+.glide-pill--chip {
+  border-radius: 6px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+}
+.glide-host--chip [data-todo-filter].font-medium,
+.glide-host--chip [data-groc-filter].font-medium,
+.glide-host--chip [data-goals-horizon].font-semibold {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* Respect custom accent themes on gliding solid pills */
+html[data-accent="cyan"] .glide-pill--solid {
+  background: linear-gradient(180deg, #7dd3fc 0%, #38bdf8 100%);
+}
+html[data-accent="crimson"] .glide-pill--solid {
+  background: linear-gradient(180deg, #fb7185 0%, #e11d48 100%);
+}
+html[data-accent="silver"] .glide-pill--solid {
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 100%);
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .is-squashing,
+  .is-squashing-off,
+  .check.on,
+  .hold-confirm.hold-tense,
+  .squash-switch.is-squashing .squash-thumb,
+  .squash-switch.is-squashing-off .squash-thumb {
+    animation: none !important;
+  }
+  .glide-pill {
+    transition: none !important;
+  }
+  .is-magnetic {
+    transform: none !important;
+  }
 }
